@@ -154,6 +154,24 @@
   .gchip .late { font-size: 11px; }
   .bg { position: absolute; top: 0; bottom: 0; pointer-events: none; }
   .bg.ot { background: rgba(241, 138, 89, 0.10); }
+  .bg.we { background: rgba(25, 25, 25, 0.055); }
+  .hd.we, .hh.we { background: rgba(25, 25, 25, 0.055); } .hd.we { color: var(--text-secondary); }
+  .sw.we { background: rgba(25, 25, 25, 0.09); }
+  .emg { color: var(--text-primary); font-weight: 600; font-size: 12.5px; white-space: nowrap; }
+  .gchip .emg { font-size: 11px; }
+  svg.deps { position: absolute; top: 0; pointer-events: none; z-index: 2; overflow: visible; }
+  svg.deps path.dep { fill: none; stroke: var(--text-secondary); stroke-width: 1.5; }
+  svg.deps path.dep.bad { stroke: var(--st-bloccato); }
+  svg.deps .mk { fill: var(--text-secondary); } svg.deps .mkb { fill: var(--st-bloccato); }
+  .key-dep { display: inline-block; width: 22px; height: 10px; position: relative; }
+  .key-dep::before { content: ""; position: absolute; left: 0; right: 5px; top: 4px; height: 1.5px; background: var(--text-secondary); }
+  .key-dep::after { content: ""; position: absolute; right: 0; top: 1px; border-left: 6px solid var(--text-secondary); border-top: 4px solid transparent; border-bottom: 4px solid transparent; }
+  .deplist { border: 1px solid var(--grid-strong); border-radius: 10px; background: var(--surface-1); max-height: 196px; overflow-y: auto; }
+  .deplist label { display: flex; align-items: flex-start; gap: 10px; padding: 9px 11px; margin: 0; font-size: 14px; color: var(--text-primary); border-bottom: 1px solid var(--grid); }
+  .deplist label:last-child { border-bottom: 0; }
+  .deplist input { width: 20px; min-height: 20px; height: 20px; flex: 0 0 auto; margin: 1px 0 0; padding: 0; }
+  .deplist small { display: block; color: var(--text-secondary); font-size: 11.5px; overflow-wrap: anywhere; }
+  .deplist .none { padding: 10px 11px; color: var(--text-secondary); font-size: 13.5px; }
   .bg.hl { width: 1px; background: var(--grid); }
   .bg.dl { width: 1px; background: var(--grid-strong); }
   .bg.wl { width: 1px; background: #9a9a97; }
@@ -210,7 +228,8 @@
       <span class="it"><span class="sw aperto"></span>aperto</span><span class="it"><span class="sw corso"></span>in corso</span>
       <span class="it"><span class="sw attesa"></span>in attesa</span><span class="it"><span class="sw bloccato"></span>bloccato</span>
       <span class="it"><span class="sw chiuso"></span>chiuso</span><span class="it"><span class="key-line"></span>scadenza</span>
-      <span class="it"><span class="sw ot"></span>straordinario 17-20</span>
+      <span class="it"><span class="key-dep"></span>dipendenza</span>
+      <span class="it"><span class="sw ot"></span>straordinario 17-20</span><span class="it"><span class="sw we"></span>fine settimana</span>
     </div>
     <div class="gscroll" id="gScroll"><div class="ggrid" id="gGrid"></div></div>
   </section>
@@ -251,6 +270,8 @@
       <div class="field"><label for="f_STATO">Stato</label><select id="f_STATO"><option>aperto</option><option>in corso</option><option>bloccato</option><option>in attesa</option><option>chiuso</option></select></div>
       <div class="field"><label for="f_DONE">Fatta (DONE)</label><select id="f_DONE"><option>no</option><option>yes</option></select></div>
     </div>
+    <div class="field"><label for="f_EMERGENZA">Emergenza</label><select id="f_EMERGENZA"><option value="no">no</option><option value="yes">s&igrave;, anche sabato e domenica</option></select></div>
+    <div class="field"><label>Dipende da (attivit&agrave; che devono finire prima)</label><div class="deplist" id="fDeps"></div></div>
     <div class="two">
       <div class="field"><label for="f_RESPONSABILE">Responsabile</label><input id="f_RESPONSABILE" autocomplete="off"></div>
       <div class="field"><label for="f_PROJECT">Progetto</label><input id="f_PROJECT" autocomplete="off"></div>
@@ -288,9 +309,10 @@
   "use strict";
   var CFG = { owner: "domenichiniedo", repo: "attivita", branch: "main", dir: "dati", refresh: 60 };
   var ATT = ["ID", "DATA_CREAZIONE", "GIORNO", "ATTIVITA", "STARTING_DATE", "H_STARTING", "DUE_DAY", "DUE_H", "MONTATORI",
-    "TEMPO_STIMATO", "DONE", "RESPONSABILE", "NOTE", "STATO", "ARCHIVIARE", "PROJECT", "STRAORDINARIO_H"];
+    "TEMPO_STIMATO", "DONE", "RESPONSABILE", "NOTE", "STATO", "ARCHIVIARE", "PROJECT", "STRAORDINARIO_H", "EMERGENZA", "DIPENDE_DA"];
+  var LOGK = ["GIORNO_KEY", "SETTIMANA_KEY", "MESE_KEY", "AZIONE", "DATA_LOG", "USER"];
   var FORM = ["ATTIVITA", "STARTING_DATE", "H_STARTING", "DUE_DAY", "DUE_H", "MONTATORI", "TEMPO_STIMATO", "STRAORDINARIO_H",
-    "STATO", "DONE", "RESPONSABILE", "PROJECT", "GIORNO", "NOTE"];
+    "STATO", "DONE", "EMERGENZA", "RESPONSABILE", "PROJECT", "GIORNO", "NOTE"];
   var CLS = { "aperto": "aperto", "in corso": "corso", "in attesa": "attesa", "bloccato": "bloccato", "chiuso": "chiuso" };
   var GG = ["dom", "lun", "mar", "mer", "gio", "ven", "sab"];
   var MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
@@ -342,13 +364,24 @@
   function hourOff(h) {   // ora reale -> ascissa nella giornata: 08-13 = 0..5, pausa compressa, 14-20 = 5..11
     if (h <= 8) return 0; if (h <= 13) return h - 8; if (h <= 14) return 5; if (h <= 20) return h - 9; return 11;
   }
-  function addWorkHours(t0, hrs, strH) {   // solo ore lavorative: 08-13, 14-17+straordinario, lun-ven
+  function isWe(d) { return d.getDay() === 0 || d.getDay() === 6; }
+  function nextWorkStart(t0, strH, weekendOk) {   // primo istante lavorativo da t0 in poi
+    var endH = Math.min(17 + strH, 20), d = day0(t0), h = hod(t0);
+    for (var g = 0; g < 30; g++) {
+      if (isWe(d) && !weekendOk) { d = addDays(d, 1); h = 0; continue; }
+      if (h < 8) h = 8;
+      if (h >= 13 && h < 14) h = 14;
+      if (h >= endH) { d = addDays(d, 1); h = 0; continue; }
+      break;
+    }
+    return atHour(d, h);
+  }
+  function addWorkHours(t0, hrs, strH, weekendOk) {   // solo ore lavorative: 08-13, 14-17+straordinario, lun-ven (emergenze: anche sab-dom)
     var endH = Math.min(17 + strH, 20), blocks = [[8, 13], [14, endH]];
     var rem = hrs, d = day0(t0), h = hod(t0), guard = 0;
     while (rem > 1e-9 && guard < 1000) {
       guard++;
-      var wd = d.getDay();
-      if (wd === 0 || wd === 6) { d = addDays(d, 1); h = 0; continue; }
+      if (isWe(d) && !weekendOk) { d = addDays(d, 1); h = 0; continue; }
       for (var b = 0; b < 2; b++) {
         var s = Math.max(h, blocks[b][0]), e = blocks[b][1];
         if (s >= e) continue;
@@ -401,9 +434,8 @@
       try {
         var j = JSON.parse(line), r = {};
         if (!j || typeof j !== "object") return;
-        ATT.concat(["GIORNO_KEY", "SETTIMANA_KEY", "MESE_KEY", "AZIONE", "DATA_LOG", "USER"]).forEach(function (k) {
-          var v = j[k]; r[k] = (v === null || v === undefined) ? "" : String(v);
-        });
+        Object.keys(j).forEach(function (k) { r[k] = (j[k] === null || j[k] === undefined) ? "" : String(j[k]); });   // anche campi futuri
+        ATT.concat(LOGK).forEach(function (k) { if (r[k] === undefined) r[k] = ""; });
         rows.push(r);
       } catch (e) { }
     });
@@ -489,6 +521,7 @@
   function makeLog(rec, azione) {
     var t = new Date(), L = {};
     ATT.forEach(function (k) { L[k] = (rec[k] === undefined || rec[k] === null) ? "" : String(rec[k]); });
+    Object.keys(rec).forEach(function (k) { if (L[k] === undefined && LOGK.indexOf(k) < 0) L[k] = String(rec[k]); });   // campi che questa versione non conosce
     L.GIORNO_KEY = fmtD(t); L.SETTIMANA_KEY = weekKey(t); L.MESE_KEY = fmtD(t).slice(0, 7);
     L.AZIONE = azione; L.DATA_LOG = fmtDT(t); L.USER = S.user;
     return L;
@@ -522,9 +555,9 @@
     });
   }
   function toast(t) { var e = $("toast"); e.textContent = t; e.classList.remove("hidden"); clearTimeout(toast.t); toast.t = setTimeout(function () { e.classList.add("hidden"); }, 2600); }
-  function confirmBox(text, yes) {
+  function confirmBox(text, yes, no) {
     return new Promise(function (res) {
-      $("mText").textContent = text; $("mYes").textContent = yes; $("modal").classList.remove("hidden");
+      $("mText").textContent = text; $("mYes").textContent = yes; $("mNo").textContent = no || "Annulla"; $("modal").classList.remove("hidden");
       function done(v) { $("modal").classList.add("hidden"); $("mYes").onclick = $("mNo").onclick = null; res(v); }
       $("mYes").onclick = function () { done(true); }; $("mNo").onclick = function () { done(false); };
     });
@@ -537,11 +570,14 @@
     var sd = parseD(a.STARTING_DATE), h0 = parseHour(a.H_STARTING);
     if (!sd || isNaN(h0)) return null;
     var strH = Number(a.STRAORDINARIO_H); if (!isFinite(strH)) strH = 0;
-    var iniz = atHour(sd, h0), fine = addWorkHours(iniz, parseOre(a.TEMPO_STIMATO), strH);
+    var emerg = isYes(a.EMERGENZA), iniz = atHour(sd, h0), fine = addWorkHours(iniz, parseOre(a.TEMPO_STIMATO), strH, emerg);
     var dd = parseD(a.DUE_DAY), hd = parseHour(a.DUE_H), due = (dd && !isNaN(hd)) ? atHour(dd, hd) : fine;
     if (due < fine) due = fine;
-    return { iniz: iniz, fine: fine, due: due, strH: strH };
+    return { iniz: iniz, fine: fine, due: due, strH: strH, emerg: emerg };
   }
+  function isYes(v) { return String(v || "").trim().toLowerCase() === "yes"; }
+  function splitDeps(v) { return String(v || "").split(/[;,]/).map(function (x) { return x.trim(); }).filter(Boolean); }
+  function byId(id) { return S.att.filter(function (x) { return x.ID === id; })[0] || null; }
   function isLate(a, tm) { return stName(a.STATO) !== "chiuso" && tm && tm.due < new Date(); }
   function renderList() {
     var box = $("list"), q = $("q").value.trim().toLowerCase(), fs = $("fStato").value;
@@ -572,10 +608,13 @@
       var who = a.MONTATORI.trim() || "(non assegnato)";
       c.appendChild(el("div", "m", who + (a.PROJECT.trim() ? " \u00b7 " + a.PROJECT.trim() : "")));
       var r = el("div", "r"), chip = el("span", "chip"); chip.appendChild(el("i", stCls(st))); chip.appendChild(el("span", "", st)); r.appendChild(chip);
+      if (isYes(a.EMERGENZA)) r.appendChild(el("span", "emg", "emergenza"));
       if (isLate(a, x.tm)) r.appendChild(el("span", "late", "in ritardo"));
       if (x.tm) r.appendChild(el("span", "when", dayLab(x.tm.iniz) + " " + fmtT(x.tm.iniz) + " \u2192 " + dayLab(x.tm.due) + " " + fmtT(x.tm.due)));
       else r.appendChild(el("span", "when", "senza data/ora di inizio"));
       c.appendChild(r);
+      var dn = splitDeps(a.DIPENDE_DA).map(byId).filter(Boolean).map(function (p) { return p.ATTIVITA; });
+      if (dn.length) c.appendChild(el("div", "m", "Dopo: " + dn.join("; ")));
       c.addEventListener("click", function () { openForm(a.ID); });
       box.appendChild(c);
     });
@@ -599,14 +638,24 @@
     S.editId = a ? a.ID : "";
     $("fTitle").textContent = a ? "Modifica attivit\u00e0" : "Nuova attivit\u00e0";
     $("fMsg").classList.add("hidden");
-    var def = { STARTING_DATE: fmtD(now), H_STARTING: "08:00", STATO: "aperto", DONE: "no", STRAORDINARIO_H: "0", GIORNO: fmtD(now) };
+    var def = { STARTING_DATE: fmtD(now), H_STARTING: "08:00", STATO: "aperto", DONE: "no", STRAORDINARIO_H: "0", GIORNO: fmtD(now), EMERGENZA: "no" };
     FORM.forEach(function (k) {
       var v = a ? a[k] : (def[k] || "");
       if (k === "H_STARTING" || k === "DUE_H") { var h = parseHour(v); v = isNaN(h) ? "" : hourStr(h); }
       if (k === "STRAORDINARIO_H") { var n = Number(v); v = (isFinite(n) && n >= 0 && n <= 4) ? String(Math.round(n)) : "0"; }
       if (k === "STATO") v = CLS[stName(v)] ? stName(v) : "aperto";
-      if (k === "DONE") v = (String(v).trim().toLowerCase() === "yes") ? "yes" : "no";
+      if (k === "DONE" || k === "EMERGENZA") v = isYes(v) ? "yes" : "no";
       $("f_" + k).value = v;
+    });
+    var box = $("fDeps"), sel = a ? splitDeps(a.DIPENDE_DA) : [];
+    box.textContent = "";
+    var others = S.att.filter(function (x) { return !a || x.ID !== a.ID; });
+    if (!others.length) box.appendChild(el("div", "none", "Non ci sono altre attivit\u00e0."));
+    others.forEach(function (x) {
+      var lb = el("label"), cb = el("input"), tx = el("span");
+      cb.type = "checkbox"; cb.value = x.ID; cb.checked = sel.indexOf(x.ID) >= 0;
+      tx.appendChild(document.createTextNode(x.ATTIVITA)); tx.appendChild(el("small", "", x.ID));
+      lb.appendChild(cb); lb.appendChild(tx); box.appendChild(lb);
     });
     $("fExtra").classList.toggle("hidden", !a);
     $("fMeta").textContent = a ? ("ID " + a.ID + " \u00b7 creata il " + a.DATA_CREAZIONE) : "";
@@ -626,11 +675,45 @@
       return true;
     });
   }
+  // true se, seguendo le dipendenze a partire da deps, si torna a id
+  function depCycle(id, deps) {
+    var todo = deps.slice(), seen = {};
+    while (todo.length) {
+      var c = todo.shift();
+      if (c === id) return true;
+      if (seen[c]) continue;
+      seen[c] = true;
+      var p = byId(c); if (p) todo = todo.concat(splitDeps(p.DIPENDE_DA));
+    }
+    return false;
+  }
   function onSave() {
-    var rec = {};
+    var cur0 = S.editId ? byId(S.editId) : null, rec = {};
+    if (cur0) Object.keys(cur0).forEach(function (k) { if (LOGK.indexOf(k) < 0) rec[k] = cur0[k]; });
     FORM.forEach(function (k) { rec[k] = String($("f_" + k).value || "").trim(); });
     if (!rec.ATTIVITA) { formErr("Il campo Attivit\u00e0 \u00e8 obbligatorio."); return; }
     rec.ARCHIVIARE = "no";
+    var deps = Array.prototype.map.call($("fDeps").querySelectorAll("input:checked"), function (c) { return c.value; });
+    rec.DIPENDE_DA = deps.join(";");
+    if (S.editId && depCycle(S.editId, deps)) { formErr("Dipendenza circolare: una delle attivit\u00e0 scelte dipende a sua volta da questa."); return; }
+    // se parte prima che le precedenti siano finite, propone di spostare l inizio
+    var tm = timing(rec), worst = null;
+    deps.forEach(function (id) {
+      var p = byId(id), pt = p ? timing(p) : null;
+      if (pt && stName(p.STATO) !== "chiuso" && (!worst || pt.fine > worst.fine)) worst = { fine: pt.fine, nome: p.ATTIVITA };
+    });
+    if (tm && worst && tm.iniz < worst.fine) {
+      var nuovo = nextWorkStart(worst.fine, tm.strH, tm.emerg);
+      confirmBox("Questa attivit\u00e0 parte " + dayLab(tm.iniz) + " alle " + fmtT(tm.iniz) + ", ma \u201c" + worst.nome + "\u201d (da cui dipende) finisce " +
+        dayLab(worst.fine) + " alle " + fmtT(worst.fine) + ". Spostare l\u2019inizio a " + dayLab(nuovo) + " alle " + fmtT(nuovo) + "?", "Sposta l\u2019inizio", "Lascia cos\u00ec").then(function (yes) {
+        if (yes) { rec.STARTING_DATE = fmtD(nuovo); rec.H_STARTING = fmtT(nuovo); }
+        finishSave(rec);
+      });
+      return;
+    }
+    finishSave(rec);
+  }
+  function finishSave(rec) {
     var azione;
     if (!S.editId) {
       var now = new Date();
@@ -667,7 +750,7 @@
       if (!tm) { skip++; return; }
       var nomi = a.MONTATORI.split(/[;,]/).map(function (s) { return s.trim(); }).filter(Boolean);
       if (!nomi.length) nomi = ["(non assegnato)"];
-      nomi.forEach(function (n) { items.push({ a: a, mont: n, iniz: tm.iniz, fine: tm.fine, due: tm.due, strH: tm.strH, stato: stName(a.STATO) }); });
+      nomi.forEach(function (n) { items.push({ a: a, mont: n, iniz: tm.iniz, fine: tm.fine, due: tm.due, strH: tm.strH, emerg: tm.emerg, stato: stName(a.STATO) }); });
     });
     items.sort(function (x, y) { return x.iniz - y.iniz; });
     var idx = items.map(function (it, i) { return { it: it, i: i }; });
@@ -678,21 +761,21 @@
     var ref = parseD($("gRef").value) || day0(new Date()), v = $("gVista").value, d = [], k, title;
     if (v === "g") { d = [ref]; title = GG[ref.getDay()].charAt(0).toUpperCase() + GG[ref.getDay()].slice(1) + " " + ref.getDate() + " " + MESI[ref.getMonth()] + " " + ref.getFullYear(); }
     else if (v === "s") {
-      var mon = mondayOf(ref); for (k = 0; k < 5; k++) d.push(addDays(mon, k));
-      title = "Settimana dal " + p2(d[0].getDate()) + "/" + p2(d[0].getMonth() + 1) + " al " + p2(d[4].getDate()) + "/" + p2(d[4].getMonth() + 1) + "/" + d[4].getFullYear();
+      var mon = mondayOf(ref); for (k = 0; k < 7; k++) d.push(addDays(mon, k));
+      title = "Settimana dal " + p2(d[0].getDate()) + "/" + p2(d[0].getMonth() + 1) + " al " + p2(d[6].getDate()) + "/" + p2(d[6].getMonth() + 1) + "/" + d[6].getFullYear();
     } else if (v === "t") {
-      if (!items.length) { var m0 = mondayOf(ref); for (k = 0; k < 5; k++) d.push(addDays(m0, k)); }
+      if (!items.length) { var m0 = mondayOf(ref); for (k = 0; k < 7; k++) d.push(addDays(m0, k)); }
       else {
         var a = day0(items.reduce(function (m, it) { return it.iniz < m ? it.iniz : m; }, items[0].iniz));
         var b = day0(items.reduce(function (m, it) { return it.due > m ? it.due : m; }, items[0].due));
         var cap = addDays(a, 365); if (b > cap) b = cap;
-        for (var x = a; x <= b; x = addDays(x, 1)) if (x.getDay() !== 0 && x.getDay() !== 6) d.push(x);
+        for (var x = a; x <= b; x = addDays(x, 1)) d.push(x);
         if (!d.length) d = [a];
       }
       title = "Tutte le attivit\u00e0";
     } else {
       var first = new Date(ref.getFullYear(), ref.getMonth(), 1), mo = mondayOf(first);
-      for (var w = 0; w < 6; w++) for (k = 0; k < 5; k++) d.push(addDays(mo, w * 7 + k));
+      for (var w = 0; w < 6; w++) for (k = 0; k < 7; k++) d.push(addDays(mo, w * 7 + k));
       title = MESI[first.getMonth()].charAt(0).toUpperCase() + MESI[first.getMonth()].slice(1) + " " + first.getFullYear();
     }
     return { days: d, title: title };
@@ -700,7 +783,7 @@
   function ganttPayload() {
     var gi = ganttItems(), all = gi.items, gd = ganttDays(all), dd = gd.days, nd = dd.length, now = new Date(), today = day0(now);
     var t = dd.map(function (x) { return x.getTime(); });
-    var rows = [];
+    var rows = [], vis0 = [];
     all.forEach(function (it) {
       var d0 = day0(it.iniz).getTime(), dDue = day0(it.due).getTime(), dRet = day0(it.fine).getTime(), lim = Math.min(17 + it.strH, 20);
       var vis = []; t.forEach(function (x, k) { if (x >= d0 && x <= dDue) vis.push(k); });
@@ -713,6 +796,7 @@
       for (var i = 0; i < vis.length; i++) {
         var k = vis[i], d = t[k];
         if (d > dRet) break;
+        if (isWe(dd[k]) && !it.emerg) continue;   // sabato e domenica solo per le emergenze
         var ws = d === d0 ? hod(it.iniz) : 8, re = d === dRet ? hod(it.fine) : lim;
         var x1 = k * H + hourOff(ws), x2 = k * H + hourOff(re);
         if (d === d0) x2 = Math.max(x2, x1 + 0.05);
@@ -720,12 +804,29 @@
       }
       var a = it.a, tempo = a.TEMPO_STIMATO.trim() || "1h (non indicato)";
       if (it.strH > 0) tempo += ", straordinario fino alle " + lim;
-      rows.push({ id: a.ID, mont: it.mont, att: a.ATTIVITA, stato: it.stato, late: it.stato !== "chiuso" && it.due < now, l1: l1, l2: l2, segs: segs, dueVis: dueVis,
+      vis0.push(it);
+      rows.push({ id: a.ID, mont: it.mont, att: a.ATTIVITA, stato: it.stato, emerg: it.emerg, late: it.stato !== "chiuso" && it.due < now, l1: l1, l2: l2, segs: segs, dueVis: dueVis,
         tIni: dayLab(it.iniz) + " " + fmtT(it.iniz), tFine: dayLab(it.fine) + " " + fmtT(it.fine), tDue: dayLab(it.due) + " " + fmtT(it.due),
         tempo: tempo, resp: a.RESPONSABILE.trim(), proj: a.PROJECT.trim(), note: a.NOTE.trim() });
     });
+    // dipendenze: coppie [riga della precedente, 1 se questa parte prima che sia finita]
+    rows.forEach(function (r, i) {
+      var it = vis0[i], dep = [], nomi = [], anyBad = false;
+      splitDeps(it.a.DIPENDE_DA).forEach(function (pid) {
+        var p = byId(pid); if (!p) return;
+        nomi.push(p.ATTIVITA);
+        var pa = all.filter(function (x) { return x.a.ID === pid; })[0];
+        var bad = !!pa && pa.stato !== "chiuso" && it.iniz < pa.fine;
+        anyBad = anyBad || bad;
+        var kv = -1, k;
+        for (k = 0; k < vis0.length; k++) if (vis0[k].a.ID === pid && vis0[k].mont === it.mont) { kv = k; break; }
+        if (kv < 0) for (k = 0; k < vis0.length; k++) if (vis0[k].a.ID === pid) { kv = k; break; }
+        if (kv >= 0) dep.push(kv, bad ? 1 : 0);
+      });
+      r.deps = dep; r.tDip = nomi.join("; "); r.badDip = anyBad;
+    });
     var days = dd.map(function (x, k) {
-      return { lab: dayLab(x), short: p2(x.getDate()) + "/" + p2(x.getMonth() + 1), today: x.getTime() === today.getTime(),
+      return { we: isWe(x), lab: dayLab(x), short: p2(x.getDate()) + "/" + p2(x.getMonth() + 1), today: x.getTime() === today.getTime(),
         wk: k === 0 || x.getDay() === 1 || (x.getTime() - t[k - 1]) > 1.5 * 86400000 };
     });
     var nowX = -1, kn = t.indexOf(today.getTime()), hn = hod(now);
@@ -760,14 +861,14 @@
     hl.appendChild(el("div", "c1", "Operatore")); hl.appendChild(el("div", "c2", "Attivit\u00e0"));
     var htl = el("div", "tl"); htl.style.width = W + "px";
     days.forEach(function (d, k) {
-      var c = el("div", "hd" + (d.today ? " today" : ""), dayPx >= 62 ? d.lab : (dayPx >= 34 ? d.short : (d.wk ? d.short : "")));
+      var c = el("div", "hd" + (d.today ? " today" : "") + (d.we ? " we" : ""), dayPx >= 62 ? d.lab : (dayPx >= 34 ? d.short : (d.wk ? d.short : "")));
       c.style.left = X(k * H) + "px"; c.style.width = dayPx + "px";
       if (dayPx < 34 && !d.wk) c.style.borderLeftColor = "transparent";
       htl.appendChild(c);
       var spans = pxh >= 26 ? [[0, 1], [1, 1], [2, 1], [3, 1], [4, 1], [5, 1], [6, 1], [7, 1], [8, 1], [9, 1], [10, 1]]
         : (pxh >= 9 ? [[0, 5], [5, 3], [8, 3]] : [[0, 8], [8, 3]]);
       spans.forEach(function (sp) {
-        var j = sp[0], h = el("div", "hh" + (j >= 8 ? " ot" : ""), pxh >= 9 ? HOURS[j] : "");
+        var j = sp[0], h = el("div", "hh" + (d.we ? " we" : (j >= 8 ? " ot" : "")), pxh >= 9 ? HOURS[j] : "");
         h.style.left = X(k * H + j) + "px"; h.style.width = (sp[1] * pxh) + "px";
         if (j === 0) h.style.borderLeftColor = (dayPx >= 34 || d.wk) ? "var(--grid-strong)" : "transparent";
         if (pxh < 9 && j === 8) h.style.borderLeftColor = "transparent";
@@ -789,7 +890,11 @@
     }
     function background(tl) {
       for (var k = 0; k < nd; k++) {
-        var ot = el("div", "bg ot"); ot.style.left = X(k * H + 8) + "px"; ot.style.width = (3 * pxh) + "px"; tl.appendChild(ot);
+        if (days[k].we) {
+          var we = el("div", "bg we"); we.style.left = X(k * H) + "px"; we.style.width = (H * pxh) + "px"; tl.appendChild(we);
+        } else {
+          var ot = el("div", "bg ot"); ot.style.left = X(k * H + 8) + "px"; ot.style.width = (3 * pxh) + "px"; tl.appendChild(ot);
+        }
         if (pxh >= 9) {
           for (var j = 1; j < H; j++) {
             if (pxh < 26 && j !== 5 && j !== 8) continue;
@@ -802,7 +907,7 @@
       }
       if (data.nowX >= 0) { var n = el("div", "now"); n.style.left = X(data.nowX) + "px"; tl.appendChild(n); }
     }
-    var prev = null, touch = window.matchMedia && window.matchMedia("(hover: none)").matches;
+    var rowEls = [], prev = null, touch = window.matchMedia && window.matchMedia("(hover: none)").matches;
     rows.forEach(function (r) {
       var first = r.mont !== prev; prev = r.mont;
       if (narrow && first) {
@@ -813,6 +918,7 @@
       if (first) c1.appendChild(el("div", "mont", r.mont));
       c2.appendChild(el("div", "att", r.att));
       var chip = el("div", "gchip"); chip.appendChild(el("i", stCls(r.stato))); chip.appendChild(el("span", "", r.stato));
+      if (r.emerg) chip.appendChild(el("span", "emg", "\u2022 emergenza"));
       if (r.late) chip.appendChild(el("span", "late", "\u2022 in ritardo"));
       c2.appendChild(chip); lab.appendChild(c1); lab.appendChild(c2);
       var tl = el("div", "tl"); tl.style.width = W + "px";
@@ -835,19 +941,53 @@
       tl.appendChild(hit);
       lab.addEventListener("click", function () { openForm(r.id); });
       row.appendChild(lab); row.appendChild(tl); grid.appendChild(row);
+      rowEls.push(row);
     });
+    drawDeps(grid, rows, rowEls, X, labw, W);
     if (same) { scroll.scrollLeft = sl; scroll.scrollTop = stp; }
     else if (scroll.scrollWidth > scroll.clientWidth + 40) {
       var u = data.nowX >= 0 ? data.nowX : rows[0].l1;
       scroll.scrollLeft = Math.max(0, X(u) - (scroll.clientWidth - labw) / 3);
     }
   }
+  // frecce di dipendenza: dalla fine della barra precedente all inizio di quella che ne dipende
+  function drawDeps(grid, rows, rowEls, X, labw, W) {
+    var NS = "http://www.w3.org/2000/svg", n = 0;
+    var svg = document.createElementNS(NS, "svg"); svg.setAttribute("class", "deps");
+    function mk(id, cls) {
+      var m = document.createElementNS(NS, "marker"); m.setAttribute("id", id); m.setAttribute("markerUnits", "userSpaceOnUse");
+      m.setAttribute("markerWidth", "8"); m.setAttribute("markerHeight", "8"); m.setAttribute("refX", "7"); m.setAttribute("refY", "4"); m.setAttribute("orient", "auto");
+      var p = document.createElementNS(NS, "path"); p.setAttribute("d", "M0 0L8 4L0 8z"); p.setAttribute("class", cls); m.appendChild(p); return m;
+    }
+    var defs = document.createElementNS(NS, "defs"); defs.appendChild(mk("dm", "mk")); defs.appendChild(mk("dmb", "mkb")); svg.appendChild(defs);
+    function ends(r) { var s = r.segs; return s.length >= 2 ? { a: s[0], b: s[s.length - 1] } : { a: r.l1, b: r.l1 }; }
+    function cy(i) { return rowEls[i].offsetTop + rowEls[i].offsetHeight / 2; }
+    rows.forEach(function (r, i) {
+      var d = r.deps || [];
+      for (var k = 0; k + 1 < d.length; k += 2) {
+        var j = d[k], bad = !!d[k + 1];
+        if (j < 0 || j >= rows.length || j === i) continue;
+        var x1 = Math.round(X(ends(rows[j]).b)) + 3, y1 = Math.round(cy(j)), x2 = Math.round(X(ends(r).a)) - 3, y2 = Math.round(cy(i)), path;
+        if (x2 - 10 >= x1 + 8) path = "M" + x1 + " " + y1 + "H" + (x1 + 8) + "V" + y2 + "H" + x2;
+        else {
+          var ym = y2 > y1 ? rowEls[i].offsetTop + 2 : rowEls[i].offsetTop + rowEls[i].offsetHeight - 2;
+          path = "M" + x1 + " " + y1 + "H" + (x1 + 8) + "V" + ym + "H" + (x2 - 10) + "V" + y2 + "H" + x2;
+        }
+        var e = document.createElementNS(NS, "path"); e.setAttribute("d", path); e.setAttribute("class", "dep" + (bad ? " bad" : ""));
+        e.setAttribute("marker-end", bad ? "url(#dmb)" : "url(#dm)"); svg.appendChild(e); n++;
+      }
+    });
+    if (!n) return;
+    svg.style.left = labw + "px"; svg.setAttribute("width", W + 14); svg.setAttribute("height", grid.scrollHeight);
+    grid.appendChild(svg);
+  }
   function showTip(r, x, y) {
     var t = $("tip"); t.textContent = "";
     t.appendChild(el("b", "", r.att));
     var tb = el("table");
     [["Operatore", r.mont], ["Stato", r.stato + (r.late ? " (in ritardo)" : "")], ["Inizio", r.tIni], ["Fine stimata", r.tFine], ["Scadenza", r.tDue],
-      ["Tempo stimato", r.tempo], ["Responsabile", r.resp], ["Progetto", r.proj], ["Note", r.note]].forEach(function (kv) {
+      ["Tempo stimato", r.tempo], ["Emergenza", r.emerg ? "s\u00ec, anche sabato e domenica" : ""],
+      ["Dipende da", (r.tDip || "") + (r.badDip ? " (parte prima che sia finita)" : "")], ["Responsabile", r.resp], ["Progetto", r.proj], ["Note", r.note]].forEach(function (kv) {
       if (!kv[1]) return;
       var tr = el("tr"); tr.appendChild(el("td", "k", kv[0])); tr.appendChild(el("td", "", kv[1])); tb.appendChild(tr);
     });
@@ -859,7 +999,7 @@
   }
   function shiftGantt(dir) {
     var ref = parseD($("gRef").value) || day0(new Date()), v = $("gVista").value;
-    if (v === "g") { do { ref = addDays(ref, dir); } while (ref.getDay() === 0 || ref.getDay() === 6); }
+    if (v === "g") ref = addDays(ref, dir);
     else if (v === "s") ref = addDays(ref, 7 * dir);
     else ref = new Date(ref.getFullYear(), ref.getMonth() + dir, 1);
     $("gRef").value = fmtD(ref); renderGantt(false);
