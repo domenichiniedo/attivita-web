@@ -211,6 +211,8 @@
         <option value="">Tutti gli stati</option><option value="!chiuso">Non chiuse</option>
         <option>aperto</option><option>in corso</option><option>in attesa</option><option>bloccato</option><option>chiuso</option>
       </select>
+      <select id="fProj" aria-label="Filtro per project" title="Mostra solo le attivit&agrave; del project scelto"><option value="">Tutti i project</option></select>
+      <button class="tb" id="btnCsv" title="Carica pi&ugrave; attivit&agrave; da un file CSV">Carica CSV</button>
     </div>
     <div class="scrolly"><div class="wrap" id="list"></div></div>
     <button class="fab" id="btnNew"><b>+</b>Nuova</button>
@@ -292,6 +294,19 @@
 </div>
 
 <!-- impostazioni / primo avvio -->
+<div class="sheet hidden" id="csv">
+  <header class="topbar"><button class="ib" id="cBack" aria-label="Chiudi"><span>&#10005;</span></button>
+    <div class="tt"><h1>Carica attivit&agrave; da CSV</h1></div></header>
+  <div class="scrolly"><div class="wrap">
+    <div class="msg hidden" id="cMsg"></div>
+    <div class="hint" style="margin-bottom:12px">Compila il modello con Excel (una riga per attivit&agrave;), salvalo come CSV e sceglilo qui. Vengono aggiunte solo le attivit&agrave; nuove: quelle gi&agrave; presenti, con lo stesso nome, inizio e operatori, vengono saltate.</div>
+    <div class="btnrow"><button class="btn" id="cTpl">Scarica il modello CSV</button><button class="btn pri" id="cPick">Scegli il file CSV</button></div>
+    <input type="file" id="cFile" accept=".csv,text/csv,text/plain" class="hidden">
+    <div class="meta" id="cInfo"></div>
+    <div class="btnrow hidden" id="cGoRow"><button class="btn pri" id="cGo">Carica</button></div>
+  </div></div>
+</div>
+
 <div class="sheet hidden" id="setup">
   <header class="topbar"><button class="ib hidden" id="sBack" aria-label="Chiudi"><span>&#10005;</span></button>
     <div class="tt"><h1>Collegamento al database</h1></div></header>
@@ -603,10 +618,12 @@
   function byId(id) { return S.att.filter(function (x) { return x.ID === id; })[0] || null; }
   function isLate(a, tm) { return stName(a.STATO) !== "chiuso" && tm && tm.due < new Date(); }
   function renderList() {
+    fillProj();
     var box = $("list"), q = $("q").value.trim().toLowerCase(), fs = $("fStato").value;
     box.textContent = "";
     var items = S.att.map(function (a) { return { a: a, tm: timing(a) }; }).filter(function (x) {
       var st = stName(x.a.STATO);
+      if (S.gProj && projKey(x.a) !== S.gProj) return false;
       if (fs === "!chiuso" ? st === "chiuso" : (fs && st !== fs)) return false;
       if (!q) return true;
       return [x.a.ATTIVITA, x.a.MONTATORI, x.a.PROJECT, x.a.RESPONSABILE, x.a.NOTE, x.a.STATO].join(" ").toLowerCase().indexOf(q) >= 0;
@@ -698,6 +715,150 @@
       if (!st.ok) { formErr("Modifica NON salvata: " + st.err); setStatus("Modifica NON salvata: " + st.err, true); return false; }
       okStatus(); closeForm(); renderAll(); toast(okText);
       return true;
+    });
+  }
+  // ------------------------------------------------------------ caricamento da CSV
+  var CSVCOLS = ["ATTIVITA", "STARTING_DATE", "H_STARTING", "DUE_DAY", "DUE_H", "OPERATORI", "TEMPO_STIMATO", "STATO", "DONE",
+    "STRAORDINARIO_H", "EMERGENZA", "SHIFT", "DIPENDE_DA", "RESPONSABILE", "PROJECT", "NOTE"];
+  function csvMsg(t, ok) { var m = $("cMsg"); m.textContent = t; m.className = "msg" + (ok ? " okmsg" : ""); }
+  function openCsv() {
+    if (!S.token) { openSetup(false); return; }
+    S.csv = null; $("cMsg").classList.add("hidden"); $("cInfo").textContent = ""; $("cGoRow").classList.add("hidden"); $("cFile").value = "";
+    $("csv").classList.remove("hidden");
+  }
+  function csvTemplate() {   // modello con una riga di esempio; separatore ; come fa Excel in italiano
+    var ex = ["ESEMPIO: Smontaggio pompa (cancella questa riga)", "11/01/2027", "08:00", "13/01/2027", "17:00", "Rossi, Bianchi", "12h", "aperto", "no",
+      "0", "no", "off", "", "Verdi", "Camera vuoto", "STATO: aperto / in corso / bloccato / in attesa / chiuso. SHIFT: off / 6-14/14-22 / 8-17/14-22. DIPENDE_DA: nome dell'attivita' precedente."];
+    var txt = "\ufeff" + CSVCOLS.join(";") + "\r\n" + ex.map(csvCell).join(";") + "\r\n";
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([txt], { type: "text/csv;charset=utf-8" }));
+    a.download = "modello_attivita.csv";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+  }
+  function csvCell(v) { v = String(v); return /[";\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+  function parseCSV(text) {   // righe di celle; separatore ; , o tab riconosciuto dalla prima riga, campi tra virgolette ammessi
+    text = String(text || "").replace(/^\ufeff/, "");
+    var first = text.split(/\r?\n/)[0] || "", best = ";", bn = -1;
+    [";", ",", "\t"].forEach(function (d) { var n = first.split(d).length - 1; if (n > bn) { bn = n; best = d; } });
+    var rows = [], row = [], cell = "", q = false, i, c;
+    for (i = 0; i < text.length; i++) {
+      c = text.charAt(i);
+      if (q) {
+        if (c === '"') { if (text.charAt(i + 1) === '"') { cell += '"'; i++; } else q = false; }
+        else cell += c;
+      } else if (c === '"' && cell === "") q = true;
+      else if (c === best) { row.push(cell); cell = ""; }
+      else if (c === "\n" || c === "\r") {
+        if (c === "\r" && text.charAt(i + 1) === "\n") i++;
+        row.push(cell); rows.push(row); row = []; cell = "";
+      } else cell += c;
+    }
+    if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter(function (r) { return r.some(function (x) { return String(x).trim() !== ""; }); });
+  }
+  function csvDate(v) {   // gg/mm/aaaa (anche con - o .) oppure aaaa-mm-gg -> aaaa-mm-gg; "" se vuota, null se non riconosciuta
+    v = String(v || "").trim();
+    if (!v) return "";
+    var m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(v), y, mo, d;
+    if (m) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+    else {
+      m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2}|\d{4})(?:\s|$)/.exec(v);
+      if (!m) return null;
+      d = +m[1]; mo = +m[2]; y = +m[3]; if (y < 100) y += 2000;
+    }
+    var t = new Date(y, mo - 1, d);
+    if (t.getFullYear() !== y || t.getMonth() !== mo - 1 || t.getDate() !== d) return null;
+    return fmtD(t);
+  }
+  function siNo(v) { v = String(v || "").trim().toLowerCase(); return (v === "yes" || v === "y" || v === "x" || v === "1" || v === "true" || v === "vero" || v.charAt(0) === "s") ? "yes" : "no"; }
+  function csvPlan(text) {   // dal testo del CSV alle attivita' nuove da scrivere
+    var rows = parseCSV(text), hi = -1, k, i;
+    for (k = 0; k < Math.min(rows.length, 10); k++) {
+      if (rows[k].some(function (x) { return String(x).trim().toUpperCase() === "ATTIVITA"; })) { hi = k; break; }
+    }
+    if (hi < 0) return { err: "Nel file non trovo la colonna ATTIVITA: usa le intestazioni del modello." };
+    var col = {};
+    rows[hi].forEach(function (h, j) { h = String(h).trim().toUpperCase(); if (h === "OPERATORI") h = "MONTATORI"; if (h && col[h] === undefined) col[h] = j; });
+    var now = new Date(), used = {}, out = [], skip = 0, badDate = 0, badDep = 0, base = "Leonardo_" + fmtD(now) + "_" + fmtT(now) + ":" + p2(now.getSeconds());
+    S.storico.forEach(function (r) { used[r.ID] = true; });
+    var key = function (a) { return [a.ATTIVITA.trim().toLowerCase(), a.STARTING_DATE, a.H_STARTING, a.MONTATORI.trim().toLowerCase()].join("|"); };
+    var have = {}; S.att.forEach(function (a) { have[key(a)] = a.ID; });
+    var byName = {}, recs = [];
+    for (i = hi + 1; i < rows.length; i++) {
+      var get = function (name) { var j = col[name]; return (j === undefined || rows[i][j] === undefined) ? "" : String(rows[i][j]).trim(); };
+      var nome = get("ATTIVITA");
+      if (!nome || nome.toUpperCase().indexOf("ESEMPIO:") === 0) continue;
+      var rec = {}; ATT.forEach(function (f) { rec[f] = ""; });
+      rec.ATTIVITA = nome;
+      ["STARTING_DATE", "DUE_DAY"].forEach(function (f) { var d = csvDate(get(f)); if (d === null) { badDate++; d = ""; } rec[f] = d; });
+      ["H_STARTING", "DUE_H"].forEach(function (f) { var h = parseHour(get(f)); rec[f] = isNaN(h) ? "" : hourStr(h); });
+      ["MONTATORI", "TEMPO_STIMATO", "RESPONSABILE", "PROJECT", "NOTE"].forEach(function (f) { rec[f] = get(f); });
+      var st = get("STATO").toLowerCase(); rec.STATO = CLS[st] ? st : "aperto";
+      rec.DONE = siNo(get("DONE")); rec.EMERGENZA = siNo(get("EMERGENZA")); rec.SHIFT = shiftCode(get("SHIFT"));
+      var so = Math.round(Number(get("STRAORDINARIO_H").replace(",", "."))); rec.STRAORDINARIO_H = (isFinite(so) && so >= 0 && so <= 4) ? String(so) : "0";
+      rec.ARCHIVIARE = "no"; rec.GIORNO = fmtD(now); rec.DATA_CREAZIONE = fmtDT(now);
+      rec._dep = get("DIPENDE_DA");
+      var fid = get("ID"), ex = (fid && used[fid]) ? fid : have[key(rec)];
+      if (ex) { rec.ID = ex; rec._old = true; skip++; }
+      else {
+        var id = fid || base, n = 1;
+        while (used[id]) { n++; id = (fid || base) + "_" + n; }
+        used[id] = true; rec.ID = id; have[key(rec)] = id;   // anche i doppioni dentro lo stesso file vengono saltati
+      }
+      if (byName[nome.toLowerCase()] === undefined) byName[nome.toLowerCase()] = rec.ID;
+      recs.push(rec);
+    }
+    S.att.forEach(function (a) { var n = a.ATTIVITA.trim().toLowerCase(); if (byName[n] === undefined) byName[n] = a.ID; });
+    recs.forEach(function (rec) {
+      if (rec._old) return;
+      var dep = [];
+      splitDeps(rec._dep).forEach(function (tk) {
+        var did = used[tk] ? tk : byName[tk.toLowerCase()];
+        if (!did || did === rec.ID) badDep++; else if (dep.indexOf(did) < 0) dep.push(did);
+      });
+      rec.DIPENDE_DA = dep.join(";");
+      delete rec._dep; delete rec._old;
+      out.push(rec);
+    });
+    return { recs: out, skip: skip, badDate: badDate, badDep: badDep };
+  }
+  function onCsvFile() {
+    var f = $("cFile").files[0];
+    if (!f) return;
+    $("cMsg").classList.add("hidden"); $("cGoRow").classList.add("hidden"); $("cInfo").textContent = "";
+    var rd = new FileReader();
+    rd.onerror = function () { csvMsg("Non riesco a leggere il file."); };
+    rd.onload = function () {
+      var buf = rd.result, text;
+      try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+      catch (e) { text = new TextDecoder("windows-1252").decode(buf); }   // CSV salvato da Excel senza UTF-8
+      var plan = csvPlan(text);
+      if (plan.err) { csvMsg(plan.err); return; }
+      S.csv = plan;
+      var t = f.name + ": " + plan.recs.length + " attivit\u00e0 " + (plan.recs.length === 1 ? "nuova" : "nuove");
+      if (plan.skip) t += ", " + plan.skip + (plan.skip === 1 ? " gi\u00e0 presente (saltata)" : " gi\u00e0 presenti (saltate)");
+      if (plan.badDate) t += ". Attenzione: " + (plan.badDate === 1 ? "1 data non riconosciuta (lasciata vuota" : plan.badDate + " date non riconosciute (lasciate vuote") + "; usa gg/mm/aaaa)";
+      if (plan.badDep) t += ". Attenzione: " + (plan.badDep === 1 ? "1 voce di DIPENDE_DA non trovata (ignorata)" : plan.badDep + " voci di DIPENDE_DA non trovate (ignorate)");
+      t += ".";
+      if (!plan.recs.length && !plan.skip) t = f.name + ": nessuna attivit\u00e0 da caricare (la riga che inizia con ESEMPIO: viene ignorata).";
+      if (plan.recs.length) t += " Nuove: " + plan.recs.slice(0, 12).map(function (r) { return r.ATTIVITA; }).join("; ") + (plan.recs.length > 12 ? "\u2026" : "") + ".";
+      $("cInfo").textContent = t;
+      $("cGo").textContent = "Carica " + plan.recs.length + " attivit\u00e0";
+      $("cGoRow").classList.toggle("hidden", !plan.recs.length);
+    };
+    rd.readAsArrayBuffer(f);
+  }
+  function onCsvGo() {
+    var plan = S.csv;
+    if (!plan || !plan.recs.length) return;
+    $("cGo").disabled = true; csvMsg("Scrittura nel database\u2026", true);
+    var logs = plan.recs.map(function (r) { return makeLog(r, "inserimento"); });
+    var path = CFG.dir + "/storico-" + logs[0].DATA_LOG.slice(0, 7) + ".jsonl";
+    appendLine(path, logs.map(function (L) { return JSON.stringify(L); }).join("\n"), "importazione da CSV: " + logs.length + " attivita'").then(function (st) {
+      $("cGo").disabled = false; rebuild();
+      if (!st.ok) { csvMsg("Attivit\u00e0 NON caricate: " + st.err); return; }
+      S.csv = null; $("csv").classList.add("hidden"); okStatus(); renderAll(); toast(logs.length === 1 ? "1 attivit\u00e0 caricata" : logs.length + " attivit\u00e0 caricate");
     });
   }
   // true se, seguendo le dipendenze a partire da deps, si torna a id
@@ -807,8 +968,8 @@
   }
   // filtro per PROJECT: "" = tutti, "-" = attivita' senza project, "p:nome" = quel project (senza distinguere maiuscole)
   function projKey(a) { var p = (a.PROJECT || "").trim().toLowerCase(); return p ? "p:" + p : "-"; }
-  function fillProj() {
-    var sel = $("gProj"), cur = S.gProj || "", seen = {}, nomi = [], senza = false;
+  function fillProj() {   // stesso filtro nell'elenco e nel Gantt
+    var cur = S.gProj || "", seen = {}, nomi = [], senza = false;
     S.att.forEach(function (a) {
       var p = (a.PROJECT || "").trim();
       if (!p) { senza = true; return; }
@@ -818,9 +979,13 @@
     var opts = [["", "Tutti i project"]].concat(nomi.map(function (n) { return ["p:" + n.toLowerCase(), n]; }));
     if (senza) opts.push(["-", "(senza project)"]);
     if (!opts.some(function (o) { return o[0] === cur; })) cur = "";   // il project scelto non esiste piu'
-    sel.textContent = "";
-    opts.forEach(function (o) { var e = document.createElement("option"); e.value = o[0]; e.textContent = o[1]; sel.appendChild(e); });
-    sel.value = cur; S.gProj = cur;
+    ["gProj", "fProj"].forEach(function (id) {
+      var sel = $(id);
+      sel.textContent = "";
+      opts.forEach(function (o) { var e = document.createElement("option"); e.value = o[0]; e.textContent = o[1]; sel.appendChild(e); });
+      sel.value = cur;
+    });
+    S.gProj = cur;
   }
   function ganttPayload() {
     fillProj();
@@ -1150,6 +1315,13 @@
     });
     $("gVista").addEventListener("change", function () { renderGantt(false); });
     $("gProj").addEventListener("change", function () { S.gProj = $("gProj").value; renderGantt(true); });
+    $("fProj").addEventListener("change", function () { S.gProj = $("fProj").value; renderList(); });
+    $("btnCsv").addEventListener("click", openCsv);
+    $("cBack").addEventListener("click", function () { $("csv").classList.add("hidden"); });
+    $("cTpl").addEventListener("click", csvTemplate);
+    $("cPick").addEventListener("click", function () { $("cFile").value = ""; $("cFile").click(); });
+    $("cFile").addEventListener("change", onCsvFile);
+    $("cGo").addEventListener("click", onCsvGo);
     $("gRef").addEventListener("change", function () { renderGantt(false); });
     $("gPrev").addEventListener("click", function () { shiftGantt(-1); }); $("gNext").addEventListener("click", function () { shiftGantt(1); });
     $("gOggi").addEventListener("click", function () { $("gRef").value = fmtD(new Date()); renderGantt(false); });
