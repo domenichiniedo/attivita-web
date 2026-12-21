@@ -235,7 +235,7 @@
       <span class="it"><span class="sw attesa"></span>in attesa</span><span class="it"><span class="sw bloccato"></span>bloccato</span>
       <span class="it"><span class="sw chiuso"></span>chiuso</span><span class="it"><span class="key-line"></span>scadenza</span>
       <span class="it"><span class="key-dep"></span>dipendenza</span>
-      <span class="it"><span class="sw ot"></span>straordinario 17-20</span><span class="it"><span class="sw we"></span>fine settimana</span>
+      <span class="it"><span class="sw ot"></span><span id="legOt">straordinario 17-20</span></span><span class="it"><span class="sw we"></span>fine settimana</span>
     </div>
     <div class="gscroll" id="gScroll"><div class="ggrid" id="gGrid"></div></div>
   </section>
@@ -277,6 +277,7 @@
       <div class="field"><label for="f_DONE">Fatta (DONE)</label><select id="f_DONE"><option>no</option><option>yes</option></select></div>
     </div>
     <div class="field"><label for="f_EMERGENZA">Emergenza</label><select id="f_EMERGENZA"><option value="no">no</option><option value="yes">s&igrave;, anche sabato e domenica</option></select></div>
+    <div class="field"><label for="f_SHIFT">Turni (shift)</label><select id="f_SHIFT"><option value="off">off: orario normale 8-13 e 14-17</option><option value="6-14/14-22">on: turni 6-14 e 14-22</option><option value="8-17/14-22">on: turni 8-17 e 14-22</option></select></div>
     <div class="field"><label>Dipende da (attivit&agrave; che devono finire prima)</label><div class="deplist" id="fDeps"></div></div>
     <div class="two">
       <div class="field"><label for="f_RESPONSABILE">Responsabile</label><input id="f_RESPONSABILE" autocomplete="off"></div>
@@ -315,14 +316,19 @@
   "use strict";
   var CFG = { owner: "domenichiniedo", repo: "attivita", branch: "main", dir: "dati", refresh: 60 };
   var ATT = ["ID", "DATA_CREAZIONE", "GIORNO", "ATTIVITA", "STARTING_DATE", "H_STARTING", "DUE_DAY", "DUE_H", "MONTATORI",
-    "TEMPO_STIMATO", "DONE", "RESPONSABILE", "NOTE", "STATO", "ARCHIVIARE", "PROJECT", "STRAORDINARIO_H", "EMERGENZA", "DIPENDE_DA"];
+    "TEMPO_STIMATO", "DONE", "RESPONSABILE", "NOTE", "STATO", "ARCHIVIARE", "PROJECT", "STRAORDINARIO_H", "EMERGENZA", "DIPENDE_DA", "SHIFT"];
   var LOGK = ["GIORNO_KEY", "SETTIMANA_KEY", "MESE_KEY", "AZIONE", "DATA_LOG", "USER"];
   var FORM = ["ATTIVITA", "STARTING_DATE", "H_STARTING", "DUE_DAY", "DUE_H", "MONTATORI", "TEMPO_STIMATO", "STRAORDINARIO_H",
-    "STATO", "DONE", "EMERGENZA", "RESPONSABILE", "PROJECT", "GIORNO", "NOTE"];
+    "STATO", "DONE", "EMERGENZA", "SHIFT", "RESPONSABILE", "PROJECT", "GIORNO", "NOTE"];
   var CLS = { "aperto": "aperto", "in corso": "corso", "in attesa": "attesa", "bloccato": "bloccato", "chiuso": "chiuso" };
   var GG = ["dom", "lun", "mar", "mer", "gio", "ven", "sab"];
   var MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
-  var H = 11;   // ore visibili per giorno nel Gantt: 08-13 + 14-20
+  // asse delle ore del Gantt: normale (08-13 + 14-20, pausa compressa) oppure dei turni (06-22). Coppie [colonna, larghezza].
+  var AX0 = { H: 11, h0: 8, h1: 20, turni: false, lunch: 5, hours: ["08", "09", "10", "11", "12", "14", "15", "16", "17", "18", "19"],
+    bands: [8, 3], mid: [0, 5, 5, 3, 8, 3], low: [0, 8, 8, 3], leg: "straordinario 17-20" };
+  var AX1 = { H: 16, h0: 6, h1: 22, turni: true, lunch: -1, hours: ["06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21"],
+    bands: [0, 2, 11, 5], mid: [0, 2, 2, 6, 8, 3, 11, 5], low: [0, 2, 2, 9, 11, 5], midPx: 6, leg: "fuori orario normale (turni, straordinario)" };
+  function pairs(a) { var o = [], i; a = a || []; for (i = 0; i + 1 < a.length; i += 2) o.push([a[i], a[i + 1]]); return o; }
 
   var S = { token: "", user: "", files: {}, storico: [], att: [], editId: "", busy: false, online: false, view: "vAtt", zi: 0, gKey: "" };
   var $ = function (id) { return document.getElementById(id); };
@@ -367,28 +373,38 @@
     if (hT || mT) v = (hT ? +hT[1] : 0) + (mT ? +mT[1] / 60 : 0); else v = Number(t);
     return (isFinite(v) && v > 0) ? v : 1;
   }
-  function hourOff(h) {   // ora reale -> ascissa nella giornata: 08-13 = 0..5, pausa compressa, 14-20 = 5..11
+  function hourOff(h, ax) {   // ora reale -> ascissa nella giornata: 08-13 = 0..5, pausa compressa, 14-20 = 5..11; con i turni 06-22 = 0..16
+    if (ax && ax.turni) return Math.min(Math.max(h, 6), 22) - 6;
     if (h <= 8) return 0; if (h <= 13) return h - 8; if (h <= 14) return 5; if (h <= 20) return h - 9; return 11;
   }
   function isWe(d) { return d.getDay() === 0 || d.getDay() === 6; }
-  function nextWorkStart(t0, strH, weekendOk) {   // primo istante lavorativo da t0 in poi
-    var endH = Math.min(17 + strH, 20), d = day0(t0), h = hod(t0);
-    for (var g = 0; g < 30; g++) {
-      if (isWe(d) && !weekendOk) { d = addDays(d, 1); h = 0; continue; }
-      if (h < 8) h = 8;
-      if (h >= 13 && h < 14) h = 14;
-      if (h >= endH) { d = addDays(d, 1); h = 0; continue; }
-      break;
+  function shiftCode(v) {   // campo SHIFT in forma normale: "off", "6-14/14-22" oppure "8-17/14-22"
+    v = String(v || "").replace(/\s+/g, "").toLowerCase().replace(/\./g, ":").replace(/:00/g, "");
+    if (v.indexOf("6-14") === 0 || v.indexOf("06-14") === 0) return "6-14/14-22";
+    if (v.indexOf("8-17") === 0 || v.indexOf("08-17") === 0) return "8-17/14-22";
+    return "off";
+  }
+  function workBlocks(strH, shift) {   // fasce lavorative della giornata
+    if (shift === "6-14/14-22") return [[6, 22]];
+    if (shift === "8-17/14-22") return [[8, 13], [14, 22]];
+    return [[8, 13], [14, Math.min(17 + strH, 20)]];
+  }
+  function nextWorkStart(t0, blocks, weekendOk) {   // primo istante lavorativo da t0 in poi
+    var d = day0(t0), h = hod(t0), g, b;
+    for (g = 0; g < 30; g++) {
+      if (!(isWe(d) && !weekendOk)) {
+        for (b = 0; b < blocks.length; b++) if (h < blocks[b][1]) return atHour(d, Math.max(h, blocks[b][0]));
+      }
+      d = addDays(d, 1); h = 0;
     }
     return atHour(d, h);
   }
-  function addWorkHours(t0, hrs, strH, weekendOk) {   // solo ore lavorative: 08-13, 14-17+straordinario, lun-ven (emergenze: anche sab-dom)
-    var endH = Math.min(17 + strH, 20), blocks = [[8, 13], [14, endH]];
+  function addWorkHours(t0, hrs, blocks, weekendOk) {   // solo ore lavorative: le fasce di blocks, lun-ven (emergenze: anche sab-dom)
     var rem = hrs, d = day0(t0), h = hod(t0), guard = 0;
     while (rem > 1e-9 && guard < 1000) {
       guard++;
       if (isWe(d) && !weekendOk) { d = addDays(d, 1); h = 0; continue; }
-      for (var b = 0; b < 2; b++) {
+      for (var b = 0; b < blocks.length; b++) {
         var s = Math.max(h, blocks[b][0]), e = blocks[b][1];
         if (s >= e) continue;
         var take = Math.min(rem, e - s);
@@ -576,10 +592,11 @@
     var sd = parseD(a.STARTING_DATE), h0 = parseHour(a.H_STARTING);
     if (!sd || isNaN(h0)) return null;
     var strH = Number(a.STRAORDINARIO_H); if (!isFinite(strH)) strH = 0;
-    var emerg = isYes(a.EMERGENZA), iniz = atHour(sd, h0), fine = addWorkHours(iniz, parseOre(a.TEMPO_STIMATO), strH, emerg);
+    var shift = shiftCode(a.SHIFT), blocks = workBlocks(strH, shift);
+    var emerg = isYes(a.EMERGENZA), iniz = atHour(sd, h0), fine = addWorkHours(iniz, parseOre(a.TEMPO_STIMATO), blocks, emerg);
     var dd = parseD(a.DUE_DAY), hd = parseHour(a.DUE_H), due = (dd && !isNaN(hd)) ? atHour(dd, hd) : fine;
     if (due < fine) due = fine;
-    return { iniz: iniz, fine: fine, due: due, strH: strH, emerg: emerg };
+    return { iniz: iniz, fine: fine, due: due, strH: strH, emerg: emerg, shift: shift, blocks: blocks };
   }
   function isYes(v) { return String(v || "").trim().toLowerCase() === "yes"; }
   function splitDeps(v) { return String(v || "").split(/[;,]/).map(function (x) { return x.trim(); }).filter(Boolean); }
@@ -615,6 +632,7 @@
       c.appendChild(el("div", "m", who + (a.PROJECT.trim() ? " \u00b7 " + a.PROJECT.trim() : "")));
       var r = el("div", "r"), chip = el("span", "chip"); chip.appendChild(el("i", stCls(st))); chip.appendChild(el("span", "", st)); r.appendChild(chip);
       if (isYes(a.EMERGENZA)) r.appendChild(el("span", "emg", "emergenza"));
+      if (shiftCode(a.SHIFT) !== "off") r.appendChild(el("span", "emg", "turni " + shiftCode(a.SHIFT)));
       if (isLate(a, x.tm)) r.appendChild(el("span", "late", "in ritardo"));
       if (x.tm) r.appendChild(el("span", "when", dayLab(x.tm.iniz) + " " + fmtT(x.tm.iniz) + " \u2192 " + dayLab(x.tm.due) + " " + fmtT(x.tm.due)));
       else r.appendChild(el("span", "when", "senza data/ora di inizio"));
@@ -644,13 +662,14 @@
     S.editId = a ? a.ID : "";
     $("fTitle").textContent = a ? "Modifica attivit\u00e0" : "Nuova attivit\u00e0";
     $("fMsg").classList.add("hidden");
-    var def = { STARTING_DATE: fmtD(now), H_STARTING: "08:00", STATO: "aperto", DONE: "no", STRAORDINARIO_H: "0", GIORNO: fmtD(now), EMERGENZA: "no" };
+    var def = { STARTING_DATE: fmtD(now), H_STARTING: "08:00", STATO: "aperto", DONE: "no", STRAORDINARIO_H: "0", GIORNO: fmtD(now), EMERGENZA: "no", SHIFT: "off" };
     FORM.forEach(function (k) {
       var v = a ? a[k] : (def[k] || "");
       if (k === "H_STARTING" || k === "DUE_H") { var h = parseHour(v); v = isNaN(h) ? "" : hourStr(h); }
       if (k === "STRAORDINARIO_H") { var n = Number(v); v = (isFinite(n) && n >= 0 && n <= 4) ? String(Math.round(n)) : "0"; }
       if (k === "STATO") v = CLS[stName(v)] ? stName(v) : "aperto";
       if (k === "DONE" || k === "EMERGENZA") v = isYes(v) ? "yes" : "no";
+      if (k === "SHIFT") v = shiftCode(v);
       $("f_" + k).value = v;
     });
     var box = $("fDeps"), sel = a ? splitDeps(a.DIPENDE_DA) : [];
@@ -709,7 +728,7 @@
       if (pt && stName(p.STATO) !== "chiuso" && (!worst || pt.fine > worst.fine)) worst = { fine: pt.fine, nome: p.ATTIVITA };
     });
     if (tm && worst && tm.iniz < worst.fine) {
-      var nuovo = nextWorkStart(worst.fine, tm.strH, tm.emerg);
+      var nuovo = nextWorkStart(worst.fine, tm.blocks, tm.emerg);
       confirmBox("Questa attivit\u00e0 parte " + dayLab(tm.iniz) + " alle " + fmtT(tm.iniz) + ", ma \u201c" + worst.nome + "\u201d (da cui dipende) finisce " +
         dayLab(worst.fine) + " alle " + fmtT(worst.fine) + ". Spostare l\u2019inizio a " + dayLab(nuovo) + " alle " + fmtT(nuovo) + "?", "Sposta l\u2019inizio", "Lascia cos\u00ec").then(function (yes) {
         if (yes) { rec.STARTING_DATE = fmtD(nuovo); rec.H_STARTING = fmtT(nuovo); }
@@ -756,7 +775,7 @@
       if (!tm) { skip++; return; }
       var nomi = a.MONTATORI.split(/[;,]/).map(function (s) { return s.trim(); }).filter(Boolean);
       if (!nomi.length) nomi = ["(non assegnato)"];
-      nomi.forEach(function (n) { items.push({ a: a, mont: n, iniz: tm.iniz, fine: tm.fine, due: tm.due, strH: tm.strH, emerg: tm.emerg, stato: stName(a.STATO) }); });
+      nomi.forEach(function (n) { items.push({ a: a, mont: n, iniz: tm.iniz, fine: tm.fine, due: tm.due, strH: tm.strH, emerg: tm.emerg, shift: tm.shift, blocks: tm.blocks, stato: stName(a.STATO) }); });
     });
     items.sort(function (x, y) { return x.iniz - y.iniz; });
     var idx = items.map(function (it, i) { return { it: it, i: i }; });
@@ -813,29 +832,44 @@
     }
     var gd = ganttDays(all), dd = gd.days, nd = dd.length, now = new Date(), today = day0(now);
     var t = dd.map(function (x) { return x.getTime(); });
+    // asse dei turni (06-22) se nel periodo c'e' almeno un'attivita' a turni, altrimenti quello normale
+    var turni = all.some(function (it) {
+      var a0 = day0(it.iniz).getTime(), a1 = day0(it.due).getTime();
+      return it.shift !== "off" && t.some(function (x) { return x >= a0 && x <= a1; });
+    });
+    var ax = turni ? AX1 : AX0, H = ax.H, off = function (h) { return hourOff(h, ax); };
     var rows = [], vis0 = [];
     all.forEach(function (it) {
       var d0 = day0(it.iniz).getTime(), dDue = day0(it.due).getTime(), dRet = day0(it.fine).getTime(), lim = Math.min(17 + it.strH, 20);
       var vis = []; t.forEach(function (x, k) { if (x >= d0 && x <= dDue) vis.push(k); });
       if (!vis.length) return;
       var k1 = vis[0], k2 = vis[vis.length - 1];
-      var l1 = k1 * H + (t[k1] === d0 ? hourOff(hod(it.iniz)) : 0);
-      var dueVis = t[k2] === dDue, l2 = dueVis ? k2 * H + hourOff(hod(it.due)) : (k2 + 1) * H;
+      var l1 = k1 * H + (t[k1] === d0 ? off(hod(it.iniz)) : 0);
+      var dueVis = t[k2] === dDue, l2 = dueVis ? k2 * H + off(hod(it.due)) : (k2 + 1) * H;
       l2 = Math.max(l2, l1);
       var segs = [];
       for (var i = 0; i < vis.length; i++) {
         var k = vis[i], d = t[k];
         if (d > dRet) break;
         if (isWe(dd[k]) && !it.emerg) continue;   // sabato e domenica solo per le emergenze
-        var ws = d === d0 ? hod(it.iniz) : 8, re = d === dRet ? hod(it.fine) : lim;
-        var x1 = k * H + hourOff(ws), x2 = k * H + hourOff(re);
-        if (d === d0) x2 = Math.max(x2, x1 + 0.05);
-        if (x2 > x1) segs.push(x1, x2);
+        // un tratto per ogni fascia lavorata; sull'asse normale la pausa e' compressa e i due tratti si uniscono
+        var ws = d === d0 ? hod(it.iniz) : 0, re = d === dRet ? hod(it.fine) : 24, n0 = segs.length;
+        for (var b = 0; b < it.blocks.length; b++) {
+          var s1 = Math.max(ws, it.blocks[b][0]), e1 = Math.min(re, it.blocks[b][1]);
+          if (e1 <= s1) continue;
+          var x1 = k * H + off(s1), x2 = k * H + off(e1);
+          if (segs.length > n0 && Math.abs(segs[segs.length - 1] - x1) < 1e-9) segs[segs.length - 1] = x2;
+          else if (x2 > x1) segs.push(x1, x2);
+        }
+        if (d === d0) {
+          if (segs.length === n0) { var xs = k * H + off(ws); segs.push(xs, xs + 0.05); }
+          else if (segs[n0 + 1] - segs[n0] < 0.05) segs[n0 + 1] = segs[n0] + 0.05;
+        }
       }
       var a = it.a, tempo = a.TEMPO_STIMATO.trim() || "1h (non indicato)";
-      if (it.strH > 0) tempo += ", straordinario fino alle " + lim;
+      if (it.shift !== "off") tempo += ", a turni"; else if (it.strH > 0) tempo += ", straordinario fino alle " + lim;
       vis0.push(it);
-      rows.push({ id: a.ID, mont: it.mont, att: a.ATTIVITA, stato: it.stato, emerg: it.emerg, late: it.stato !== "chiuso" && it.due < now, l1: l1, l2: l2, segs: segs, dueVis: dueVis,
+      rows.push({ id: a.ID, mont: it.mont, att: a.ATTIVITA, stato: it.stato, emerg: it.emerg, turni: it.shift === "off" ? "" : it.shift, late: it.stato !== "chiuso" && it.due < now, l1: l1, l2: l2, segs: segs, dueVis: dueVis,
         tIni: dayLab(it.iniz) + " " + fmtT(it.iniz), tFine: dayLab(it.fine) + " " + fmtT(it.fine), tDue: dayLab(it.due) + " " + fmtT(it.due),
         tempo: tempo, resp: a.RESPONSABILE.trim(), proj: a.PROJECT.trim(), note: a.NOTE.trim() });
     });
@@ -860,15 +894,15 @@
         wk: k === 0 || x.getDay() === 1 || (x.getTime() - t[k - 1]) > 1.5 * 86400000 };
     });
     var nowX = -1, kn = t.indexOf(today.getTime()), hn = hod(now);
-    if (kn >= 0 && hn >= 8 && hn <= 20) nowX = kn * H + hourOff(hn);
+    if (kn >= 0 && hn >= ax.h0 && hn <= ax.h1) nowX = kn * H + off(hn);
     var n = rows.length, sub = n === 1 ? "1 riga" : n + " righe";
     if (skip) sub += ", " + skip + " senza data/ora di inizio";
     if (filtro) sub += " \u00b7 filtro: " + filtro;
     var empty = !all.length ? (filtro ? "Nessuna attivit\u00e0 con data e ora di inizio per il filtro scelto (" + filtro + ")." : "Nessuna attivit\u00e0 con data e ora di inizio.") :
       "Nessuna attivit\u00e0 in questo periodo. Prova la vista \u201cTutte\u201d.";
-    return { key: $("gVista").value + "|" + t[0] + "|" + nd, title: gd.title, sub: sub, days: days, rows: rows, nowX: nowX, nowLab: fmtT(now), empty: empty };
+    return { ax: ax, key: $("gVista").value + "|" + t[0] + "|" + nd + "|" + H, title: gd.title, sub: sub, days: days, rows: rows, nowX: nowX, nowLab: fmtT(now), empty: empty };
   }
-  var ZOOMS = [1, 1.5, 2, 3, 4, 6, 8], HOURS = ["08", "09", "10", "11", "12", "14", "15", "16", "17", "18", "19"];
+  var ZOOMS = [1, 1.5, 2, 3, 4, 6, 8];
   function renderGantt(keep) {
     var scroll = $("gScroll"), grid = $("gGrid");
     if ($("vGantt").classList.contains("hidden") || scroll.clientWidth < 60) return;
@@ -878,6 +912,11 @@
     grid.textContent = "";
     $("gTitle").textContent = data.title; $("gSub").textContent = data.sub;
     var days = data.days, rows = data.rows, nd = days.length;
+    var ax = data.ax || AX0, H = ax.H, HOURS = ax.hours, bands = pairs(ax.bands), midStart = {};
+    pairs(ax.mid).forEach(function (m) { midStart[m[0]] = 1; });
+    var midPx = ax.midPx || 9;   // sotto questa larghezza di un'ora (px) restano solo le fasce piu' larghe
+    var inBand = function (j) { return bands.some(function (b) { return j >= b[0] && j < b[0] + b[1]; }); };
+    $("legOt").textContent = ax.leg || AX0.leg;
     var narrow = scroll.clientWidth < 640, labw = narrow ? Math.min(150, Math.round(scroll.clientWidth * 0.4)) : 330;
     $("vGantt").classList.toggle("narrow", narrow);
     grid.style.setProperty("--labw", labw + "px");
@@ -896,13 +935,12 @@
       c.style.left = X(k * H) + "px"; c.style.width = dayPx + "px";
       if (dayPx < 34 && !d.wk) c.style.borderLeftColor = "transparent";
       htl.appendChild(c);
-      var spans = pxh >= 26 ? [[0, 1], [1, 1], [2, 1], [3, 1], [4, 1], [5, 1], [6, 1], [7, 1], [8, 1], [9, 1], [10, 1]]
-        : (pxh >= 9 ? [[0, 5], [5, 3], [8, 3]] : [[0, 8], [8, 3]]);
+      var spans = pxh >= 26 ? HOURS.map(function (x, j) { return [j, 1]; }) : (pxh >= midPx ? pairs(ax.mid) : pairs(ax.low));
       spans.forEach(function (sp) {
-        var j = sp[0], h = el("div", "hh" + (d.we ? " we" : (j >= 8 ? " ot" : "")), pxh >= 9 ? HOURS[j] : "");
+        var j = sp[0], h = el("div", "hh" + (d.we ? " we" : (inBand(j) ? " ot" : "")), (pxh >= midPx && sp[1] * pxh >= 17) ? HOURS[j] : "");
         h.style.left = X(k * H + j) + "px"; h.style.width = (sp[1] * pxh) + "px";
         if (j === 0) h.style.borderLeftColor = (dayPx >= 34 || d.wk) ? "var(--grid-strong)" : "transparent";
-        if (pxh < 9 && j === 8) h.style.borderLeftColor = "transparent";
+        if (pxh < midPx && j !== 0) h.style.borderLeftColor = "transparent";
         htl.appendChild(h);
       });
     });
@@ -924,12 +962,14 @@
         if (days[k].we) {
           var we = el("div", "bg we"); we.style.left = X(k * H) + "px"; we.style.width = (H * pxh) + "px"; tl.appendChild(we);
         } else {
-          var ot = el("div", "bg ot"); ot.style.left = X(k * H + 8) + "px"; ot.style.width = (3 * pxh) + "px"; tl.appendChild(ot);
+          for (var q = 0; q < bands.length; q++) {
+            var ot = el("div", "bg ot"); ot.style.left = X(k * H + bands[q][0]) + "px"; ot.style.width = (bands[q][1] * pxh) + "px"; tl.appendChild(ot);
+          }
         }
-        if (pxh >= 9) {
+        if (pxh >= midPx) {
           for (var j = 1; j < H; j++) {
-            if (pxh < 26 && j !== 5 && j !== 8) continue;
-            var g = el("div", j === 5 ? "bg lunch" : "bg hl"); g.style.left = X(k * H + j) + "px"; tl.appendChild(g);
+            if (pxh < 26 && !midStart[j]) continue;
+            var g = el("div", j === ax.lunch ? "bg lunch" : "bg hl"); g.style.left = X(k * H + j) + "px"; tl.appendChild(g);
           }
         }
         if (dayPx >= 34 || days[k].wk) {
@@ -950,6 +990,7 @@
       c2.appendChild(el("div", "att", r.att));
       var chip = el("div", "gchip"); chip.appendChild(el("i", stCls(r.stato))); chip.appendChild(el("span", "", r.stato));
       if (r.emerg) chip.appendChild(el("span", "emg", "\u2022 emergenza"));
+      if (r.turni) chip.appendChild(el("span", "emg", "\u2022 turni " + r.turni));
       if (r.late) chip.appendChild(el("span", "late", "\u2022 in ritardo"));
       c2.appendChild(chip); lab.appendChild(c1); lab.appendChild(c2);
       var tl = el("div", "tl"); tl.style.width = W + "px";
@@ -1017,7 +1058,7 @@
     t.appendChild(el("b", "", r.att));
     var tb = el("table");
     [["Operatore", r.mont], ["Stato", r.stato + (r.late ? " (in ritardo)" : "")], ["Inizio", r.tIni], ["Fine stimata", r.tFine], ["Scadenza", r.tDue],
-      ["Tempo stimato", r.tempo], ["Emergenza", r.emerg ? "s\u00ec, anche sabato e domenica" : ""],
+      ["Tempo stimato", r.tempo], ["Emergenza", r.emerg ? "s\u00ec, anche sabato e domenica" : ""], ["Turni", r.turni || ""],
       ["Dipende da", (r.tDip || "") + (r.badDip ? " (parte prima che sia finita)" : "")], ["Responsabile", r.resp], ["Progetto", r.proj], ["Note", r.note]].forEach(function (kv) {
       if (!kv[1]) return;
       var tr = el("tr"); tr.appendChild(el("td", "k", kv[0])); tr.appendChild(el("td", "", kv[1])); tb.appendChild(tr);
