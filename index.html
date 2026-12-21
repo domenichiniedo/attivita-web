@@ -114,10 +114,12 @@
   .gtop .gt { flex: 1 1 auto; min-width: 0; }
   .gtop h2 { font-size: 15px; font-weight: 600; margin: 0; display: inline; }
   .gtop .sub { color: var(--text-secondary); font-size: 12px; margin-left: 8px; white-space: nowrap; }
-  .gtools { flex-wrap: nowrap; gap: 6px; }
+  .gtools { flex-wrap: wrap; gap: 6px; }
+  .gtools .gnav { display: flex; flex: 1 1 100%; gap: 6px; align-items: center; min-width: 0; }
+  .gtools #gProj { flex: 1 1 100%; }
   .gtools select { flex: 1 1 96px; padding: 0 6px; } .gtools input[type=date] { flex: 1 1 128px; padding: 0 6px; }
   .gtools .tb { padding: 0 10px; flex: 0 0 auto; }
-  @media (min-width: 700px) { .gtools select { flex: 0 0 150px; } .gtools input[type=date] { flex: 0 0 170px; } }
+  @media (min-width: 700px) { .gtools select { flex: 0 0 150px; } .gtools input[type=date] { flex: 0 0 170px; } .gtools .gnav { flex: 0 0 auto; } .gtools #gProj { flex: 0 0 200px; } }
   .zoom .tb { height: 34px; min-width: 34px; padding: 0 8px; }
   .legend { display: flex; gap: 12px; align-items: center; color: var(--text-secondary); font-size: 12px; overflow-x: auto; white-space: nowrap; padding: 0 12px 8px; background: var(--surface-1); flex: 0 0 auto; }
   .legend .it { display: inline-flex; align-items: center; gap: 6px; }
@@ -216,11 +218,14 @@
 
   <section class="view hidden" id="vGantt">
     <div class="tools gtools">
+      <div class="gnav">
       <select id="gVista" aria-label="Vista"><option value="g">Giorno</option><option value="s">Sett.</option><option value="m">Mese</option><option value="t">Tutte</option></select>
       <button class="tb" id="gPrev" aria-label="Indietro">&#9664;</button>
       <input type="date" id="gRef" aria-label="Data">
       <button class="tb" id="gNext" aria-label="Avanti">&#9654;</button>
       <button class="tb" id="gOggi">Oggi</button>
+      </div>
+      <select id="gProj" aria-label="Filtro per project" title="Mostra solo le attivit&agrave; del project scelto"><option value="">Tutti i project</option></select>
     </div>
     <div class="gtop"><div class="gt"><h2 id="gTitle"></h2><span class="sub" id="gSub"></span></div>
       <span class="zoom"><button class="tb" id="zOut" aria-label="Riduci">&minus;</button><span id="zLab">100%</span><button class="tb" id="zIn" aria-label="Ingrandisci">+</button></span>
@@ -781,8 +786,32 @@
     }
     return { days: d, title: title };
   }
+  // filtro per PROJECT: "" = tutti, "-" = attivita' senza project, "p:nome" = quel project (senza distinguere maiuscole)
+  function projKey(a) { var p = (a.PROJECT || "").trim().toLowerCase(); return p ? "p:" + p : "-"; }
+  function fillProj() {
+    var sel = $("gProj"), cur = S.gProj || "", seen = {}, nomi = [], senza = false;
+    S.att.forEach(function (a) {
+      var p = (a.PROJECT || "").trim();
+      if (!p) { senza = true; return; }
+      if (!seen[p.toLowerCase()]) { seen[p.toLowerCase()] = 1; nomi.push(p); }
+    });
+    nomi.sort(function (x, y) { return x.toLowerCase() < y.toLowerCase() ? -1 : 1; });
+    var opts = [["", "Tutti i project"]].concat(nomi.map(function (n) { return ["p:" + n.toLowerCase(), n]; }));
+    if (senza) opts.push(["-", "(senza project)"]);
+    if (!opts.some(function (o) { return o[0] === cur; })) cur = "";   // il project scelto non esiste piu'
+    sel.textContent = "";
+    opts.forEach(function (o) { var e = document.createElement("option"); e.value = o[0]; e.textContent = o[1]; sel.appendChild(e); });
+    sel.value = cur; S.gProj = cur;
+  }
   function ganttPayload() {
-    var gi = ganttItems(), all = gi.items, gd = ganttDays(all), dd = gd.days, nd = dd.length, now = new Date(), today = day0(now);
+    fillProj();
+    var gi = ganttItems(), tutti = gi.items, all = tutti, skip = gi.skip, filtro = "";
+    if (S.gProj) {
+      all = tutti.filter(function (it) { return projKey(it.a) === S.gProj; });
+      skip = S.att.filter(function (a) { return a.ATTIVITA.trim() && projKey(a) === S.gProj && !timing(a); }).length;
+      filtro = S.gProj === "-" ? "senza project" : "project " + $("gProj").options[$("gProj").selectedIndex].textContent;
+    }
+    var gd = ganttDays(all), dd = gd.days, nd = dd.length, now = new Date(), today = day0(now);
     var t = dd.map(function (x) { return x.getTime(); });
     var rows = [], vis0 = [];
     all.forEach(function (it) {
@@ -816,7 +845,7 @@
       splitDeps(it.a.DIPENDE_DA).forEach(function (pid) {
         var p = byId(pid); if (!p) return;
         nomi.push(p.ATTIVITA);
-        var pa = all.filter(function (x) { return x.a.ID === pid; })[0];
+        var pa = tutti.filter(function (x) { return x.a.ID === pid; })[0];
         var bad = !!pa && pa.stato !== "chiuso" && it.iniz < pa.fine;
         anyBad = anyBad || bad;
         var kv = -1, k;
@@ -833,8 +862,9 @@
     var nowX = -1, kn = t.indexOf(today.getTime()), hn = hod(now);
     if (kn >= 0 && hn >= 8 && hn <= 20) nowX = kn * H + hourOff(hn);
     var n = rows.length, sub = n === 1 ? "1 riga" : n + " righe";
-    if (gi.skip) sub += ", " + gi.skip + " senza data/ora di inizio";
-    var empty = !all.length ? "Nessuna attivit\u00e0 con data e ora di inizio." :
+    if (skip) sub += ", " + skip + " senza data/ora di inizio";
+    if (filtro) sub += " \u00b7 filtro: " + filtro;
+    var empty = !all.length ? (filtro ? "Nessuna attivit\u00e0 con data e ora di inizio per il filtro scelto (" + filtro + ")." : "Nessuna attivit\u00e0 con data e ora di inizio.") :
       "Nessuna attivit\u00e0 in questo periodo. Prova la vista \u201cTutte\u201d.";
     return { key: $("gVista").value + "|" + t[0] + "|" + nd, title: gd.title, sub: sub, days: days, rows: rows, nowX: nowX, nowLab: fmtT(now), empty: empty };
   }
@@ -1078,6 +1108,7 @@
       });
     });
     $("gVista").addEventListener("change", function () { renderGantt(false); });
+    $("gProj").addEventListener("change", function () { S.gProj = $("gProj").value; renderGantt(true); });
     $("gRef").addEventListener("change", function () { renderGantt(false); });
     $("gPrev").addEventListener("click", function () { shiftGantt(-1); }); $("gNext").addEventListener("click", function () { shiftGantt(1); });
     $("gOggi").addEventListener("click", function () { $("gRef").value = fmtD(new Date()); renderGantt(false); });
