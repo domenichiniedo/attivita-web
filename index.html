@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f5fae">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Attivit&agrave;">
+<meta name="robots" content="noindex">
+<title>Gestione Attivit&agrave;</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231f5fae'/%3E%3Crect x='12' y='16' width='26' height='8' rx='4' fill='%23fff'/%3E%3Crect x='22' y='28' width='30' height='8' rx='4' fill='%23fbb315'/%3E%3Crect x='16' y='40' width='20' height='8' rx='4' fill='%230aac23'/%3E%3C/svg%3E">
+<!--
+  Gestione Attivita' - versione web (telefono, tablet, PC).
+  Legge e scrive lo stesso database dell'app MATLAB: i file dati/storico-AAAA-MM.jsonl
+  del repository GitHub, tramite l'API di GitHub.
+
+  In questo file NON c'e' nessun token: ognuno lo inserisce una volta sul proprio
+  dispositivo (resta solo li'). Per questo la pagina puo' stare anche su un indirizzo pubblico.
+-->
+<style>
+  :root {
+    color-scheme: light;
+    --surface-1: #ffffff; --surface-2: #f6f6f5; --surface-3: #ececea;
+    --grid: #e8e8e6; --grid-strong: #c9c9c6;
+    --text-primary: #191919; --text-secondary: #666666;
+    --accent: #1f5fae; --accent-2: #257de0;
+    --st-aperto: #ffffff; --st-corso: #257de0; --st-attesa: #fbb315; --st-bloccato: #dc3c3d; --st-chiuso: #0aac23;
+    --danger: #c22f30;
+    --labw: 330px; --rowh: 44px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body { font-family: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif; font-size: 15px; color: var(--text-primary);
+    background: var(--surface-2); display: flex; flex-direction: column; overscroll-behavior: none; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  .hidden { display: none !important; }
+
+  header.topbar { flex: 0 0 auto; background: var(--accent); color: #fff; padding: calc(8px + env(safe-area-inset-top)) 12px 8px 14px;
+    display: flex; align-items: center; gap: 8px; }
+  header.topbar .tt { flex: 1 1 auto; min-width: 0; }
+  header.topbar h1 { font-size: 17px; font-weight: 600; margin: 0; }
+  header.topbar .st { font-size: 12px; opacity: .92; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header.topbar .st.err { background: #fff; color: var(--danger); opacity: 1; padding: 1px 6px; border-radius: 4px; display: inline-block; max-width: 100%; font-weight: 600; }
+  .ib { background: rgba(255,255,255,.16); border: 0; color: #fff; width: 40px; height: 40px; border-radius: 10px; font-size: 20px; line-height: 1; flex: 0 0 auto; }
+  .ib:active { background: rgba(255,255,255,.3); }
+  .ib.spin span { display: inline-block; animation: sp 0.9s linear infinite; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+
+  main { flex: 1 1 auto; min-height: 0; position: relative; }
+  .view { position: absolute; inset: 0; display: flex; flex-direction: column; }
+  .tools { flex: 0 0 auto; display: flex; gap: 8px; padding: 10px 12px; background: var(--surface-1); border-bottom: 1px solid var(--grid); align-items: center; flex-wrap: wrap; }
+  .tools input[type=search], .tools select, .tools input[type=date] { height: 40px; border: 1px solid var(--grid-strong); border-radius: 10px; padding: 0 10px; background: var(--surface-1); min-width: 0; }
+  .tools input[type=search] { flex: 1 1 160px; }
+  .tb { height: 40px; min-width: 40px; padding: 0 12px; border: 1px solid var(--grid-strong); background: var(--surface-1); border-radius: 10px; }
+  .tb:active { background: var(--surface-3); }
+  .scrolly { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 10px 12px 90px; }
+  .wrap { max-width: 780px; margin: 0 auto; }
+
+  .card { background: var(--surface-1); border: 1px solid var(--grid); border-radius: 12px; padding: 11px 13px; margin-bottom: 9px; display: block; width: 100%; text-align: left; }
+  .card:active { background: var(--surface-2); }
+  .card .t { font-weight: 600; font-size: 15.5px; line-height: 1.25; overflow-wrap: anywhere; }
+  .card .m { color: var(--text-secondary); font-size: 13.5px; margin-top: 3px; overflow-wrap: anywhere; }
+  .card .r { display: flex; align-items: center; gap: 10px; margin-top: 7px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-primary); background: var(--surface-2); border-radius: 20px; padding: 3px 10px 3px 8px; white-space: nowrap; }
+  .chip i, .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: 0 0 auto; }
+  .aperto { background: var(--st-aperto); box-shadow: inset 0 0 0 1.5px var(--text-secondary); }
+  .corso { background: var(--st-corso); } .attesa { background: var(--st-attesa); }
+  .bloccato { background: var(--st-bloccato); } .chiuso { background: var(--st-chiuso); }
+  .late { color: var(--danger); font-weight: 600; font-size: 12.5px; }
+  .when { color: var(--text-secondary); font-size: 12.5px; }
+  .empty { text-align: center; color: var(--text-secondary); padding: 48px 20px; }
+  .sect { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-secondary); margin: 14px 4px 7px; }
+  .fab { position: absolute; right: 16px; bottom: 16px; height: 54px; padding: 0 20px 0 16px; border-radius: 27px; border: 0; background: var(--accent); color: #fff;
+    font-size: 16px; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,.28); display: flex; align-items: center; gap: 8px; }
+  .fab b { font-size: 24px; font-weight: 400; line-height: 1; }
+
+  nav.tabs { flex: 0 0 auto; display: flex; background: var(--surface-1); border-top: 1px solid var(--grid-strong); padding-bottom: env(safe-area-inset-bottom); }
+  nav.tabs button { flex: 1 1 0; border: 0; background: none; padding: 9px 4px 8px; font-size: 12.5px; color: var(--text-secondary); display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  nav.tabs button svg { width: 22px; height: 22px; }
+  nav.tabs button.on { color: var(--accent); font-weight: 600; }
+
+  .logrow { background: var(--surface-1); border-bottom: 1px solid var(--grid); padding: 9px 12px; }
+  .logrow .a { font-size: 12.5px; color: var(--text-secondary); }
+  .logrow .b { overflow-wrap: anywhere; }
+
+  /* finestre a tutto schermo */
+  .sheet { position: fixed; inset: 0; background: var(--surface-2); z-index: 30; display: flex; flex-direction: column; }
+  .sheet .scrolly { padding-bottom: 30px; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12.5px; color: var(--text-secondary); margin: 0 2px 4px; }
+  .field input, .field select, .field textarea { width: 100%; min-height: 44px; border: 1px solid var(--grid-strong); border-radius: 10px; padding: 9px 11px; background: var(--surface-1); }
+  .field textarea { min-height: 90px; resize: vertical; }
+  .two { display: flex; gap: 10px; } .two .field { flex: 1 1 0; min-width: 0; }
+  .hint { font-size: 12.5px; color: var(--text-secondary); margin: 4px 2px 0; }
+  .btn { height: 48px; border-radius: 12px; border: 1px solid var(--grid-strong); background: var(--surface-1); padding: 0 18px; font-weight: 600; }
+  .btn.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.dan { color: var(--danger); }
+  .btn:disabled { opacity: .55; }
+  .btnrow { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; } .btnrow .btn { flex: 1 1 130px; }
+  .meta { font-size: 12px; color: var(--text-secondary); margin-top: 16px; overflow-wrap: anywhere; }
+  .msg { border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; background: #fdecec; color: var(--danger); font-weight: 600; }
+  .okmsg { background: #e7f6ea; color: #0b6b1c; }
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.42); z-index: 50; display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .modal .box { background: var(--surface-1); border-radius: 14px; padding: 18px; max-width: 420px; width: 100%; }
+  .modal p { margin: 0 0 4px; line-height: 1.4; overflow-wrap: anywhere; }
+  .toast { position: fixed; left: 50%; transform: translateX(-50%); top: calc(72px + env(safe-area-inset-top)); background: #191919; color: #fff; padding: 10px 16px;
+    border-radius: 22px; z-index: 60; font-size: 14px; max-width: 90vw; text-align: center; }
+
+  /* ------------------------------------------------------------- Gantt */
+  .gtop { flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: var(--surface-1); }
+  .gtop .gt { flex: 1 1 auto; min-width: 0; }
+  .gtop h2 { font-size: 15px; font-weight: 600; margin: 0; display: inline; }
+  .gtop .sub { color: var(--text-secondary); font-size: 12px; margin-left: 8px; white-space: nowrap; }
+  .gtools { flex-wrap: nowrap; gap: 6px; }
+  .gtools select { flex: 1 1 96px; padding: 0 6px; } .gtools input[type=date] { flex: 1 1 128px; padding: 0 6px; }
+  .gtools .tb { padding: 0 10px; flex: 0 0 auto; }
+  @media (min-width: 700px) { .gtools select { flex: 0 0 150px; } .gtools input[type=date] { flex: 0 0 170px; } }
+  .zoom .tb { height: 34px; min-width: 34px; padding: 0 8px; }
+  .legend { display: flex; gap: 12px; align-items: center; color: var(--text-secondary); font-size: 12px; overflow-x: auto; white-space: nowrap; padding: 0 12px 8px; background: var(--surface-1); flex: 0 0 auto; }
+  .legend .it { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { display: inline-block; width: 20px; height: 11px; border-radius: 3px; }
+  .sw.ot { background: rgba(241, 138, 89, 0.16); }
+  .key-line { display: inline-block; width: 20px; height: 2px; background: var(--text-secondary); position: relative; margin-right: 5px; }
+  .key-line::after { content: ""; position: absolute; right: -4px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--text-secondary); }
+  .zoom { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+  .zoom span { min-width: 42px; text-align: center; color: var(--text-secondary); font-size: 12px; }
+  .gscroll { flex: 1 1 auto; overflow: auto; border-top: 1px solid var(--grid); position: relative; background: var(--surface-1); -webkit-overflow-scrolling: touch; }
+  .ggrid { position: relative; }
+  .hrow, .row, .grp { display: flex; }
+  .hrow { position: sticky; top: 0; z-index: 5; background: var(--surface-1); border-bottom: 1px solid var(--grid-strong); }
+  .lab { flex: 0 0 var(--labw); width: var(--labw); position: sticky; left: 0; z-index: 3; background: var(--surface-1); display: flex; border-right: 1px solid var(--grid-strong); }
+  .hrow .lab { z-index: 6; align-items: flex-end; color: var(--text-secondary); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  .lab .c1 { flex: 0 0 118px; padding: 0 8px 0 14px; overflow: hidden; }
+  .lab .c2 { flex: 1 1 auto; padding: 0 10px 0 4px; min-width: 0; }
+  .narrow .lab .c1 { display: none; } .narrow .lab .c2 { padding-left: 10px; }
+  .hrow .lab .c1, .hrow .lab .c2 { padding-bottom: 6px; }
+  .tl { position: relative; flex: 0 0 auto; }
+  .hrow .tl { height: 46px; }
+  .hd { position: absolute; top: 0; height: 24px; line-height: 24px; padding-left: 6px; font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; border-left: 1px solid var(--grid-strong); }
+  .hd.today { color: var(--accent-2); }
+  .hh { position: absolute; top: 24px; height: 22px; line-height: 22px; padding-left: 4px; font-size: 11px; color: var(--text-secondary); border-left: 1px solid var(--grid); white-space: nowrap; overflow: hidden; }
+  .hh.ot { background: rgba(241, 138, 89, 0.14); }
+  .row { height: var(--rowh); border-bottom: 1px solid var(--grid); }
+  .row.first { border-top: 1px solid var(--grid-strong); }
+  .row .lab { align-items: center; }
+  .grp { height: 26px; background: var(--surface-2); border-top: 1px solid var(--grid-strong); border-bottom: 1px solid var(--grid); }
+  .grp .gl { position: sticky; left: 0; padding: 0 10px; line-height: 25px; font-weight: 600; font-size: 13px; white-space: nowrap; }
+  .mont { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+  .att { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 17px; font-size: 13px; }
+  .gchip { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-secondary); line-height: 14px; white-space: nowrap; overflow: hidden; }
+  .gchip i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: 0 0 auto; }
+  .gchip .late { font-size: 11px; }
+  .bg { position: absolute; top: 0; bottom: 0; pointer-events: none; }
+  .bg.ot { background: rgba(241, 138, 89, 0.10); }
+  .bg.hl { width: 1px; background: var(--grid); }
+  .bg.dl { width: 1px; background: var(--grid-strong); }
+  .bg.wl { width: 1px; background: #9a9a97; }
+  .bg.lunch { width: 0; border-left: 1.5px dashed var(--grid-strong); }
+  .now { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1.5px dashed var(--text-secondary); pointer-events: none; z-index: 2; }
+  .nowlab { position: absolute; top: 47px; transform: translateX(-50%); font-size: 10px; background: var(--text-secondary); color: #fff; padding: 1px 5px; border-radius: 3px; white-space: nowrap; z-index: 7; line-height: 15px; }
+  .win { position: absolute; top: calc(50% - 1px); height: 2px; background: var(--text-secondary); border-radius: 1px; }
+  .due { position: absolute; top: calc(50% - 5px); width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--text-secondary); box-shadow: 0 0 0 2px var(--surface-1); }
+  .due.late { background: var(--st-bloccato); }
+  .bar { position: absolute; top: calc(50% - 10px); height: 20px; border-radius: 4px; box-shadow: 0 0 0 2px var(--surface-1); min-width: 4px; }
+  .bar.aperto { box-shadow: inset 0 0 0 1.5px var(--text-secondary), 0 0 0 2px var(--surface-1); }
+  .hit { position: absolute; top: 4px; bottom: 4px; cursor: pointer; z-index: 3; border-radius: 6px; border: 0; background: transparent; padding: 0; }
+  .hit:hover, .hit:focus { outline: none; background: rgba(25, 25, 25, 0.06); box-shadow: 0 0 0 1px var(--grid-strong); }
+  .tip { position: fixed; z-index: 20; pointer-events: none; background: var(--surface-1); border: 1px solid var(--grid-strong); border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.14);
+    padding: 9px 11px; max-width: 340px; font-size: 12px; display: none; }
+  .tip b { display: block; font-size: 13px; margin-bottom: 5px; }
+  .tip table { border-collapse: collapse; } .tip td { padding: 1px 0; vertical-align: top; }
+  .tip td.k { color: var(--text-secondary); padding-right: 10px; white-space: nowrap; }
+  @media (min-width: 900px) { body { font-size: 14px; } }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="tt"><h1>Gestione Attivit&agrave;</h1><div class="st" id="status">Avvio&hellip;</div></div>
+  <button class="ib" id="btnSync" title="Aggiorna dal database" aria-label="Aggiorna"><span>&#8635;</span></button>
+  <button class="ib" id="btnSet" title="Impostazioni" aria-label="Impostazioni"><span>&#9881;</span></button>
+</header>
+
+<main>
+  <section class="view" id="vAtt">
+    <div class="tools">
+      <input type="search" id="q" placeholder="Cerca attivit&agrave;, operatore, progetto&hellip;" autocomplete="off">
+      <select id="fStato" aria-label="Filtro stato">
+        <option value="">Tutti gli stati</option><option value="!chiuso">Non chiuse</option>
+        <option>aperto</option><option>in corso</option><option>in attesa</option><option>bloccato</option><option>chiuso</option>
+      </select>
+    </div>
+    <div class="scrolly"><div class="wrap" id="list"></div></div>
+    <button class="fab" id="btnNew"><b>+</b>Nuova</button>
+  </section>
+
+  <section class="view hidden" id="vGantt">
+    <div class="tools gtools">
+      <select id="gVista" aria-label="Vista"><option value="g">Giorno</option><option value="s">Sett.</option><option value="m">Mese</option><option value="t">Tutte</option></select>
+      <button class="tb" id="gPrev" aria-label="Indietro">&#9664;</button>
+      <input type="date" id="gRef" aria-label="Data">
+      <button class="tb" id="gNext" aria-label="Avanti">&#9654;</button>
+      <button class="tb" id="gOggi">Oggi</button>
+    </div>
+    <div class="gtop"><div class="gt"><h2 id="gTitle"></h2><span class="sub" id="gSub"></span></div>
+      <span class="zoom"><button class="tb" id="zOut" aria-label="Riduci">&minus;</button><span id="zLab">100%</span><button class="tb" id="zIn" aria-label="Ingrandisci">+</button></span>
+    </div>
+    <div class="legend">
+      <span class="it"><span class="sw aperto"></span>aperto</span><span class="it"><span class="sw corso"></span>in corso</span>
+      <span class="it"><span class="sw attesa"></span>in attesa</span><span class="it"><span class="sw bloccato"></span>bloccato</span>
+      <span class="it"><span class="sw chiuso"></span>chiuso</span><span class="it"><span class="key-line"></span>scadenza</span>
+      <span class="it"><span class="sw ot"></span>straordinario 17-20</span>
+    </div>
+    <div class="gscroll" id="gScroll"><div class="ggrid" id="gGrid"></div></div>
+  </section>
+
+  <section class="view hidden" id="vLog">
+    <div class="scrolly" style="padding:0 0 30px"><div class="wrap" id="log"></div></div>
+  </section>
+</main>
+
+<nav class="tabs">
+  <button data-v="vAtt" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>Attivit&agrave;</button>
+  <button data-v="vGantt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 6h9M9 12h11M6 18h8"/></svg>Gantt</button>
+  <button data-v="vLog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>Registro</button>
+</nav>
+
+<!-- modulo attivita' -->
+<div class="sheet hidden" id="sheet">
+  <header class="topbar"><button class="ib" id="fBack" aria-label="Chiudi"><span>&#10005;</span></button>
+    <div class="tt"><h1 id="fTitle">Nuova attivit&agrave;</h1></div></header>
+  <div class="scrolly"><div class="wrap">
+    <div class="msg hidden" id="fMsg"></div>
+    <div class="field"><label for="f_ATTIVITA">Attivit&agrave; *</label><input id="f_ATTIVITA" autocomplete="off"></div>
+    <div class="two">
+      <div class="field"><label for="f_STARTING_DATE">Inizio: giorno</label><input type="date" id="f_STARTING_DATE"></div>
+      <div class="field"><label for="f_H_STARTING">Inizio: ora</label><input type="time" id="f_H_STARTING"></div>
+    </div>
+    <div class="two">
+      <div class="field"><label for="f_DUE_DAY">Scadenza: giorno</label><input type="date" id="f_DUE_DAY"></div>
+      <div class="field"><label for="f_DUE_H">Scadenza: ora</label><input type="time" id="f_DUE_H"></div>
+    </div>
+    <div class="field"><label for="f_MONTATORI">Operatori</label><input id="f_MONTATORI" autocomplete="off" placeholder="Rossi; Bianchi">
+      <div class="hint">Pi&ugrave; nomi separati da punto e virgola.</div></div>
+    <div class="two">
+      <div class="field"><label for="f_TEMPO_STIMATO">Tempo stimato</label><input id="f_TEMPO_STIMATO" autocomplete="off" placeholder="4h, 30m, 1h30m"></div>
+      <div class="field"><label for="f_STRAORDINARIO_H">Straordinario (ore)</label><select id="f_STRAORDINARIO_H"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option></select></div>
+    </div>
+    <div class="two">
+      <div class="field"><label for="f_STATO">Stato</label><select id="f_STATO"><option>aperto</option><option>in corso</option><option>bloccato</option><option>in attesa</option><option>chiuso</option></select></div>
+      <div class="field"><label for="f_DONE">Fatta (DONE)</label><select id="f_DONE"><option>no</option><option>yes</option></select></div>
+    </div>
+    <div class="two">
+      <div class="field"><label for="f_RESPONSABILE">Responsabile</label><input id="f_RESPONSABILE" autocomplete="off"></div>
+      <div class="field"><label for="f_PROJECT">Progetto</label><input id="f_PROJECT" autocomplete="off"></div>
+    </div>
+    <div class="field"><label for="f_GIORNO">Giorno di riferimento</label><input type="date" id="f_GIORNO"></div>
+    <div class="field"><label for="f_NOTE">Note</label><textarea id="f_NOTE"></textarea></div>
+    <div class="btnrow"><button class="btn pri" id="fSave">Salva</button></div>
+    <div class="btnrow" id="fExtra"><button class="btn" id="fArch">Archivia</button><button class="btn dan" id="fDel">Elimina</button></div>
+    <div class="meta" id="fMeta"></div>
+  </div></div>
+</div>
+
+<!-- impostazioni / primo avvio -->
+<div class="sheet hidden" id="setup">
+  <header class="topbar"><button class="ib hidden" id="sBack" aria-label="Chiudi"><span>&#10005;</span></button>
+    <div class="tt"><h1>Collegamento al database</h1></div></header>
+  <div class="scrolly"><div class="wrap">
+    <div class="msg hidden" id="sMsg"></div>
+    <div class="field"><label for="sUser">Il tuo nome (compare nel registro)</label><input id="sUser" autocomplete="name"></div>
+    <div class="field"><label for="sToken">Token GitHub</label><input id="sToken" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div class="hint">&Egrave; lo stesso token dell'app MATLAB. Resta salvato solo su questo dispositivo.</div></div>
+    <div class="btnrow"><button class="btn pri" id="sSave">Collega</button></div>
+    <div class="btnrow hidden" id="sMore"><button class="btn" id="sLink">Copia link di accesso</button><button class="btn dan" id="sOut">Scollega questo dispositivo</button></div>
+    <div class="hint hidden" id="sLinkHint">Il link di accesso contiene il token: chi lo apre &egrave; collegato subito. Mandalo solo ai colleghi.</div>
+    <div class="meta" id="sMeta"></div>
+  </div></div>
+</div>
+
+<div class="modal hidden" id="modal"><div class="box"><p id="mText"></p><div class="btnrow"><button class="btn" id="mNo">Annulla</button><button class="btn pri" id="mYes">OK</button></div></div></div>
+<div class="toast hidden" id="toast"></div>
+<div class="tip" id="tip"></div>
+
+<script>
+(function () {
+  "use strict";
+  var CFG = { owner: "domenichiniedo", repo: "attivita", branch: "main", dir: "dati", refresh: 60 };
+  var ATT = ["ID", "DATA_CREAZIONE", "GIORNO", "ATTIVITA", "STARTING_DATE", "H_STARTING", "DUE_DAY", "DUE_H", "MONTATORI",
+    "TEMPO_STIMATO", "DONE", "RESPONSABILE", "NOTE", "STATO", "ARCHIVIARE", "PROJECT", "STRAORDINARIO_H"];
+  var FORM = ["ATTIVITA", "STARTING_DATE", "H_STARTING", "DUE_DAY", "DUE_H", "MONTATORI", "TEMPO_STIMATO", "STRAORDINARIO_H",
+    "STATO", "DONE", "RESPONSABILE", "PROJECT", "GIORNO", "NOTE"];
+  var CLS = { "aperto": "aperto", "in corso": "corso", "in attesa": "attesa", "bloccato": "bloccato", "chiuso": "chiuso" };
+  var GG = ["dom", "lun", "mar", "mer", "gio", "ven", "sab"];
+  var MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
+  var H = 11;   // ore visibili per giorno nel Gantt: 08-13 + 14-20
+
+  var S = { token: "", user: "", files: {}, storico: [], att: [], editId: "", busy: false, online: false, view: "vAtt", zi: 0, gKey: "" };
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined && txt !== null) e.textContent = txt; return e; }
+  function p2(n) { return (n < 10 ? "0" : "") + n; }
+  function store(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { } }
+  function load(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
+
+  // ------------------------------------------------------------ date e ore
+  function fmtD(d) { return d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" + p2(d.getDate()); }
+  function fmtT(d) { return p2(d.getHours()) + ":" + p2(d.getMinutes()); }
+  function fmtDT(d) { return fmtD(d) + " " + fmtT(d) + ":" + p2(d.getSeconds()); }
+  function parseD(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || "").trim());
+    return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+  }
+  function day0(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+  function addDays(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
+  function atHour(d, h) { var m = Math.round(h * 3600); return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, m); }
+  function hod(t) { return t.getHours() + t.getMinutes() / 60 + t.getSeconds() / 3600; }
+  function sameDay(a, b) { return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
+  function mondayOf(d) { return addDays(d, -((d.getDay() + 6) % 7)); }
+  function dayLab(d) { return GG[d.getDay()] + " " + p2(d.getDate()) + "/" + p2(d.getMonth() + 1); }
+  function weekKey(d) {   // come Excel WEEKNUM(d, 2)
+    var jan1 = new Date(d.getFullYear(), 0, 1), wd = (jan1.getDay() + 6) % 7;
+    var doy = Math.round((day0(d) - jan1) / 86400000) + 1;
+    return d.getFullYear() + "-S" + p2(Math.floor((doy - 1 + wd) / 7) + 1);
+  }
+  function parseHour(s) {
+    s = String(s === null || s === undefined ? "" : s).trim().replace(/\./g, ":");
+    var m = /^(\d{1,2})(?::(\d{1,2}))?(?::\d{1,2})?$/.exec(s);
+    if (!m) return NaN;
+    var hh = +m[1], mm = m[2] ? +m[2] : 0;
+    if (hh > 23 || mm > 59) return NaN;
+    return hh + mm / 60;
+  }
+  function hourStr(h) { var m = Math.round(h * 60); return p2(Math.floor(m / 60)) + ":" + p2(m % 60); }
+  function parseOre(s) {   // "4h", "30m", "1h30m", "2" (ore); se manca vale 1 ora
+    var t = String(s || "").trim().toLowerCase().replace(/,/g, "."), v;
+    if (!t) return 1;
+    var hT = /(\d+(?:\.\d+)?)\s*h/.exec(t), mT = /(\d+(?:\.\d+)?)\s*m/.exec(t);
+    if (hT || mT) v = (hT ? +hT[1] : 0) + (mT ? +mT[1] / 60 : 0); else v = Number(t);
+    return (isFinite(v) && v > 0) ? v : 1;
+  }
+  function hourOff(h) {   // ora reale -> ascissa nella giornata: 08-13 = 0..5, pausa compressa, 14-20 = 5..11
+    if (h <= 8) return 0; if (h <= 13) return h - 8; if (h <= 14) return 5; if (h <= 20) return h - 9; return 11;
+  }
+  function addWorkHours(t0, hrs, strH) {   // solo ore lavorative: 08-13, 14-17+straordinario, lun-ven
+    var endH = Math.min(17 + strH, 20), blocks = [[8, 13], [14, endH]];
+    var rem = hrs, d = day0(t0), h = hod(t0), guard = 0;
+    while (rem > 1e-9 && guard < 1000) {
+      guard++;
+      var wd = d.getDay();
+      if (wd === 0 || wd === 6) { d = addDays(d, 1); h = 0; continue; }
+      for (var b = 0; b < 2; b++) {
+        var s = Math.max(h, blocks[b][0]), e = blocks[b][1];
+        if (s >= e) continue;
+        var take = Math.min(rem, e - s);
+        rem -= take; h = s + take;
+        if (rem <= 1e-9) break;
+      }
+      if (rem > 1e-9) { d = addDays(d, 1); h = 0; }
+    }
+    return atHour(d, h);
+  }
+
+  // ------------------------------------------------------------ database (API GitHub)
+  function b64enc(txt) {
+    var by = new TextEncoder().encode(txt), s = "", i;
+    for (i = 0; i < by.length; i += 0x8000) s += String.fromCharCode.apply(null, by.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  function b64dec(b) {
+    var s = atob(String(b || "").replace(/\s+/g, "")), by = new Uint8Array(s.length), i;
+    for (i = 0; i < s.length; i++) by[i] = s.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(by);
+  }
+  function api(method, path, body) {
+    var h = { "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+    if (S.token) h.Authorization = "Bearer " + S.token;
+    if (body) h["Content-Type"] = "application/json";
+    return fetch("https://api.github.com/repos/" + CFG.owner + "/" + CFG.repo + path,
+      { method: method, headers: h, body: body ? JSON.stringify(body) : undefined, cache: "no-store" })
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (data) {
+          return { code: r.status, data: data, err: r.ok ? "" : ((data && data.message) || r.statusText || "") };
+        });
+      })
+      .catch(function () { return { code: 0, data: null, err: "" }; });
+  }
+  function errText(r) {
+    if (r.code === 0) return "rete non raggiungibile";
+    if (r.code === 401) return "token non valido o scaduto";
+    if (r.code === 404) return "il token non ha accesso al repository " + CFG.owner + "/" + CFG.repo;
+    if (r.code === 403) return "accesso negato (" + (r.err || "403") + ")";
+    return "errore " + r.code + (r.err ? ": " + r.err : "");
+  }
+  function parseLines(txt) {
+    var seen = {}, rows = [];
+    String(txt || "").split(/\r?\n/).forEach(function (line) {
+      line = line.trim();
+      if (!line || seen[line]) return;
+      seen[line] = true;
+      try {
+        var j = JSON.parse(line), r = {};
+        if (!j || typeof j !== "object") return;
+        ATT.concat(["GIORNO_KEY", "SETTIMANA_KEY", "MESE_KEY", "AZIONE", "DATA_LOG", "USER"]).forEach(function (k) {
+          var v = j[k]; r[k] = (v === null || v === undefined) ? "" : String(v);
+        });
+        rows.push(r);
+      } catch (e) { }
+    });
+    return rows;
+  }
+  function rebuild() {
+    var all = [];
+    Object.keys(S.files).sort().forEach(function (p) { all = all.concat(S.files[p].rows); });
+    S.storico = all;
+    // attivita' correnti = ultimo stato di ogni ID, tolte cancellate e archiviate
+    var last = {}, order = [];
+    all.forEach(function (r, i) { last[r.ID] = i; });
+    all.forEach(function (r, i) { if (last[r.ID] === i) order.push(r); });
+    S.att = order.filter(function (r) {
+      var az = r.AZIONE.trim().toLowerCase();
+      return r.ATTIVITA.trim() !== "" && az !== "cancellazione" && az !== "archiviazione";
+    });
+  }
+  function isData(p) { return p.indexOf(CFG.dir + "/") === 0 && /\.jsonl$/.test(p); }
+  function pull() {
+    return api("GET", "/git/trees/" + CFG.branch + "?recursive=1").then(function (r) {
+      if (r.code === 409) { S.files = {}; rebuild(); return { ok: true }; }       // repository vuoto
+      if (r.code !== 200 || !r.data || !r.data.tree) return { ok: false, err: errText(r) };
+      var want = r.data.tree.filter(function (e) { return e.type === "blob" && isData(e.path); });
+      var next = {}, chain = Promise.resolve({ ok: true });
+      want.forEach(function (e) {
+        var old = S.files[e.path];
+        if (old && old.sha === e.sha) { next[e.path] = old; return; }
+        chain = chain.then(function (st) {
+          if (!st.ok) return st;
+          return api("GET", "/git/blobs/" + e.sha).then(function (b) {
+            if (b.code !== 200 || !b.data) return { ok: false, err: errText(b) };
+            var txt = b64dec(b.data.content);
+            next[e.path] = { sha: e.sha, text: txt, rows: parseLines(txt) };
+            return { ok: true };
+          });
+        });
+      });
+      return chain.then(function (st) {
+        if (!st.ok) return st;
+        S.files = next; rebuild();
+        return { ok: true };
+      });
+    });
+  }
+  function refreshFile(path) {
+    return api("GET", "/contents/" + path + "?ref=" + CFG.branch).then(function (r) {
+      if (r.code === 404) { delete S.files[path]; return; }
+      if (r.code !== 200 || !r.data || !r.data.sha) return;
+      return api("GET", "/git/blobs/" + r.data.sha).then(function (b) {
+        if (b.code !== 200 || !b.data) return;
+        var txt = b64dec(b.data.content);
+        S.files[path] = { sha: r.data.sha, text: txt, rows: parseLines(txt) };
+      });
+    });
+  }
+  function cleanMsg(msg) {
+    var m = String(msg).replace(/[\r\n]+/g, " ");
+    if (m.length > 120) m = m.slice(0, 117) + "...";
+    return m + " (" + S.user + ")";
+  }
+  // aggiunge una riga al registro: scrive con lo sha letto, se un altro ha scritto nel frattempo rilegge e riprova
+  function appendLine(path, line, msg) {
+    var attempt = 0;
+    function tryOnce() {
+      attempt++;
+      var f = S.files[path], cur = f ? f.text : "";
+      if (cur && cur.charAt(cur.length - 1) !== "\n") cur += "\n";
+      var txt = cur + line + "\n";
+      var body = { message: cleanMsg(msg), branch: CFG.branch, content: b64enc(txt) };
+      if (f) body.sha = f.sha;
+      return api("PUT", "/contents/" + path, body).then(function (r) {
+        if ((r.code === 200 || r.code === 201) && r.data && r.data.content) {
+          S.files[path] = { sha: r.data.content.sha, text: txt, rows: parseLines(txt) };
+          return { ok: true };
+        }
+        if ((r.code === 409 || r.code === 422) && attempt < 5) return refreshFile(path).then(tryOnce);
+        return { ok: false, err: errText(r) };
+      });
+    }
+    return tryOnce();
+  }
+  function makeLog(rec, azione) {
+    var t = new Date(), L = {};
+    ATT.forEach(function (k) { L[k] = (rec[k] === undefined || rec[k] === null) ? "" : String(rec[k]); });
+    L.GIORNO_KEY = fmtD(t); L.SETTIMANA_KEY = weekKey(t); L.MESE_KEY = fmtD(t).slice(0, 7);
+    L.AZIONE = azione; L.DATA_LOG = fmtDT(t); L.USER = S.user;
+    return L;
+  }
+  function writeLog(L, msg) {
+    var path = CFG.dir + "/storico-" + L.DATA_LOG.slice(0, 7) + ".jsonl";
+    return appendLine(path, JSON.stringify(L), msg).then(function (st) { rebuild(); return st; });
+  }
+  function newID(t) {
+    var base = "Leonardo_" + fmtD(t) + "_" + fmtT(t) + ":" + p2(t.getSeconds()), id = base, k = 1, used = {};
+    S.storico.forEach(function (r) { used[r.ID] = true; });
+    while (used[id]) { k++; id = base + "_" + k; }
+    return id;
+  }
+
+  // ------------------------------------------------------------ stato e sincronizzazione
+  function setStatus(txt, isErr) { var s = $("status"); s.textContent = txt; s.className = "st" + (isErr ? " err" : ""); }
+  function okStatus() {
+    var n = S.att.length;
+    setStatus("Collegato \u00b7 aggiornato " + fmtT(new Date()) + " \u00b7 " + n + (n === 1 ? " attivit\u00e0" : " attivit\u00e0"), false);
+  }
+  function sync(quiet) {
+    if (!S.token || S.busy) return Promise.resolve(false);
+    S.busy = true; $("btnSync").classList.add("spin");
+    if (!quiet) setStatus("Aggiornamento\u2026", false);
+    return pull().then(function (st) {
+      S.busy = false; $("btnSync").classList.remove("spin");
+      S.online = st.ok;
+      if (st.ok) { okStatus(); renderAll(); } else setStatus("NON collegato: " + st.err, true);
+      return st.ok;
+    });
+  }
+  function toast(t) { var e = $("toast"); e.textContent = t; e.classList.remove("hidden"); clearTimeout(toast.t); toast.t = setTimeout(function () { e.classList.add("hidden"); }, 2600); }
+  function confirmBox(text, yes) {
+    return new Promise(function (res) {
+      $("mText").textContent = text; $("mYes").textContent = yes; $("modal").classList.remove("hidden");
+      function done(v) { $("modal").classList.add("hidden"); $("mYes").onclick = $("mNo").onclick = null; res(v); }
+      $("mYes").onclick = function () { done(true); }; $("mNo").onclick = function () { done(false); };
+    });
+  }
+
+  // ------------------------------------------------------------ elenco attivita'
+  function stCls(s) { return CLS[String(s || "").trim().toLowerCase()] || "aperto"; }
+  function stName(s) { s = String(s || "").trim().toLowerCase(); return s || "aperto"; }
+  function timing(a) {   // inizio, fine stimata e scadenza come nell'app MATLAB
+    var sd = parseD(a.STARTING_DATE), h0 = parseHour(a.H_STARTING);
+    if (!sd || isNaN(h0)) return null;
+    var strH = Number(a.STRAORDINARIO_H); if (!isFinite(strH)) strH = 0;
+    var iniz = atHour(sd, h0), fine = addWorkHours(iniz, parseOre(a.TEMPO_STIMATO), strH);
+    var dd = parseD(a.DUE_DAY), hd = parseHour(a.DUE_H), due = (dd && !isNaN(hd)) ? atHour(dd, hd) : fine;
+    if (due < fine) due = fine;
+    return { iniz: iniz, fine: fine, due: due, strH: strH };
+  }
+  function isLate(a, tm) { return stName(a.STATO) !== "chiuso" && tm && tm.due < new Date(); }
+  function renderList() {
+    var box = $("list"), q = $("q").value.trim().toLowerCase(), fs = $("fStato").value;
+    box.textContent = "";
+    var items = S.att.map(function (a) { return { a: a, tm: timing(a) }; }).filter(function (x) {
+      var st = stName(x.a.STATO);
+      if (fs === "!chiuso" ? st === "chiuso" : (fs && st !== fs)) return false;
+      if (!q) return true;
+      return [x.a.ATTIVITA, x.a.MONTATORI, x.a.PROJECT, x.a.RESPONSABILE, x.a.NOTE, x.a.STATO].join(" ").toLowerCase().indexOf(q) >= 0;
+    });
+    items.sort(function (x, y) {
+      var cx = stName(x.a.STATO) === "chiuso" ? 1 : 0, cy = stName(y.a.STATO) === "chiuso" ? 1 : 0;
+      if (cx !== cy) return cx - cy;
+      var tx = x.tm ? x.tm.iniz.getTime() : Infinity, ty = y.tm ? y.tm.iniz.getTime() : Infinity;
+      return cx ? ty - tx : tx - ty;
+    });
+    if (!items.length) {
+      box.appendChild(el("div", "empty", !S.token ? "Collega il database dalle impostazioni." :
+        (S.att.length ? "Nessuna attivit\u00e0 con questi filtri." : (S.online ? "Nessuna attivit\u00e0. Premi \u201cNuova\u201d per crearne una." : "Nessun dato caricato."))));
+      return;
+    }
+    var closedHead = false;
+    items.forEach(function (x) {
+      var a = x.a, st = stName(a.STATO);
+      if (st === "chiuso" && !closedHead && !fs) { closedHead = true; box.appendChild(el("div", "sect", "Chiuse")); }
+      var c = el("button", "card"); c.type = "button";
+      c.appendChild(el("div", "t", a.ATTIVITA));
+      var who = a.MONTATORI.trim() || "(non assegnato)";
+      c.appendChild(el("div", "m", who + (a.PROJECT.trim() ? " \u00b7 " + a.PROJECT.trim() : "")));
+      var r = el("div", "r"), chip = el("span", "chip"); chip.appendChild(el("i", stCls(st))); chip.appendChild(el("span", "", st)); r.appendChild(chip);
+      if (isLate(a, x.tm)) r.appendChild(el("span", "late", "in ritardo"));
+      if (x.tm) r.appendChild(el("span", "when", dayLab(x.tm.iniz) + " " + fmtT(x.tm.iniz) + " \u2192 " + dayLab(x.tm.due) + " " + fmtT(x.tm.due)));
+      else r.appendChild(el("span", "when", "senza data/ora di inizio"));
+      c.appendChild(r);
+      c.addEventListener("click", function () { openForm(a.ID); });
+      box.appendChild(c);
+    });
+  }
+  function renderLog() {
+    var box = $("log"); box.textContent = "";
+    var rows = S.storico.slice().sort(function (a, b) { return a.DATA_LOG < b.DATA_LOG ? 1 : (a.DATA_LOG > b.DATA_LOG ? -1 : 0); }).slice(0, 300);
+    if (!rows.length) { box.appendChild(el("div", "empty", "Il registro \u00e8 vuoto.")); return; }
+    rows.forEach(function (r) {
+      var d = el("div", "logrow");
+      d.appendChild(el("div", "a", r.DATA_LOG.slice(8, 10) + "/" + r.DATA_LOG.slice(5, 7) + "/" + r.DATA_LOG.slice(0, 4) + " " + r.DATA_LOG.slice(11, 16) +
+        " \u00b7 " + r.AZIONE + (r.USER ? " \u00b7 " + r.USER : "")));
+      d.appendChild(el("div", "b", r.ATTIVITA + (r.STATO ? " (" + r.STATO + ")" : "")));
+      box.appendChild(d);
+    });
+  }
+
+  // ------------------------------------------------------------ modulo
+  function openForm(id) {
+    var a = id ? S.att.filter(function (x) { return x.ID === id; })[0] : null, now = new Date();
+    S.editId = a ? a.ID : "";
+    $("fTitle").textContent = a ? "Modifica attivit\u00e0" : "Nuova attivit\u00e0";
+    $("fMsg").classList.add("hidden");
+    var def = { STARTING_DATE: fmtD(now), H_STARTING: "08:00", STATO: "aperto", DONE: "no", STRAORDINARIO_H: "0", GIORNO: fmtD(now) };
+    FORM.forEach(function (k) {
+      var v = a ? a[k] : (def[k] || "");
+      if (k === "H_STARTING" || k === "DUE_H") { var h = parseHour(v); v = isNaN(h) ? "" : hourStr(h); }
+      if (k === "STRAORDINARIO_H") { var n = Number(v); v = (isFinite(n) && n >= 0 && n <= 4) ? String(Math.round(n)) : "0"; }
+      if (k === "STATO") v = CLS[stName(v)] ? stName(v) : "aperto";
+      if (k === "DONE") v = (String(v).trim().toLowerCase() === "yes") ? "yes" : "no";
+      $("f_" + k).value = v;
+    });
+    $("fExtra").classList.toggle("hidden", !a);
+    $("fMeta").textContent = a ? ("ID " + a.ID + " \u00b7 creata il " + a.DATA_CREAZIONE) : "";
+    $("sheet").classList.remove("hidden");
+    $("sheet").querySelector(".scrolly").scrollTop = 0;
+  }
+  function closeForm() { $("sheet").classList.add("hidden"); S.editId = ""; }
+  function formErr(t) { var m = $("fMsg"); m.textContent = t; m.classList.remove("hidden"); $("sheet").querySelector(".scrolly").scrollTop = 0; }
+  function lockForm(on) { ["fSave", "fArch", "fDel"].forEach(function (b) { $(b).disabled = on; }); $("fSave").textContent = on ? "Salvataggio\u2026" : "Salva"; }
+  function commit(rec, azione, okText) {
+    if (!S.token) { formErr("Manca il collegamento al database (impostazioni)."); return Promise.resolve(false); }
+    lockForm(true);
+    return writeLog(makeLog(rec, azione), azione + ": " + rec.ATTIVITA).then(function (st) {
+      lockForm(false);
+      if (!st.ok) { formErr("Modifica NON salvata: " + st.err); setStatus("Modifica NON salvata: " + st.err, true); return false; }
+      okStatus(); closeForm(); renderAll(); toast(okText);
+      return true;
+    });
+  }
+  function onSave() {
+    var rec = {};
+    FORM.forEach(function (k) { rec[k] = String($("f_" + k).value || "").trim(); });
+    if (!rec.ATTIVITA) { formErr("Il campo Attivit\u00e0 \u00e8 obbligatorio."); return; }
+    rec.ARCHIVIARE = "no";
+    var azione;
+    if (!S.editId) {
+      var now = new Date();
+      rec.DATA_CREAZIONE = fmtDT(now); rec.ID = newID(now);
+      if (!rec.GIORNO) rec.GIORNO = fmtD(now);
+      azione = "inserimento";
+    } else {
+      var cur = S.att.filter(function (x) { return x.ID === S.editId; })[0];
+      if (!cur) { formErr("L\u2019attivit\u00e0 non \u00e8 pi\u00f9 presente: \u00e8 stata archiviata o eliminata da un altro utente."); return; }
+      rec.ID = cur.ID; rec.DATA_CREAZIONE = cur.DATA_CREAZIONE;
+      azione = "modifica";
+    }
+    commit(rec, azione, "Salvata");
+  }
+  function onRemove(azione) {
+    var cur = S.att.filter(function (x) { return x.ID === S.editId; })[0];
+    if (!cur) { formErr("L\u2019attivit\u00e0 non \u00e8 pi\u00f9 presente."); return; }
+    var arch = azione === "archiviazione";
+    confirmBox(arch ? "Archiviare \u201c" + cur.ATTIVITA + "\u201d? Sparir\u00e0 dall\u2019elenco e dal Gantt, resta nel registro."
+      : "Eliminare \u201c" + cur.ATTIVITA + "\u201d? Verr\u00e0 registrata come cancellazione nel registro.", arch ? "Archivia" : "Elimina").then(function (yes) {
+      if (!yes) return;
+      var rec = {}; ATT.forEach(function (k) { rec[k] = cur[k]; });
+      if (arch) rec.ARCHIVIARE = "yes";
+      commit(rec, azione, arch ? "Archiviata" : "Eliminata");
+    });
+  }
+
+  // ------------------------------------------------------------ Gantt
+  function ganttItems() {
+    var items = [], skip = 0;
+    S.att.forEach(function (a) {
+      if (!a.ATTIVITA.trim()) return;
+      var tm = timing(a);
+      if (!tm) { skip++; return; }
+      var nomi = a.MONTATORI.split(/[;,]/).map(function (s) { return s.trim(); }).filter(Boolean);
+      if (!nomi.length) nomi = ["(non assegnato)"];
+      nomi.forEach(function (n) { items.push({ a: a, mont: n, iniz: tm.iniz, fine: tm.fine, due: tm.due, strH: tm.strH, stato: stName(a.STATO) }); });
+    });
+    items.sort(function (x, y) { return x.iniz - y.iniz; });
+    var idx = items.map(function (it, i) { return { it: it, i: i }; });
+    idx.sort(function (x, y) { var a = x.it.mont.toLowerCase(), b = y.it.mont.toLowerCase(); return a < b ? -1 : (a > b ? 1 : x.i - y.i); });
+    return { items: idx.map(function (x) { return x.it; }), skip: skip };
+  }
+  function ganttDays(items) {
+    var ref = parseD($("gRef").value) || day0(new Date()), v = $("gVista").value, d = [], k, title;
+    if (v === "g") { d = [ref]; title = GG[ref.getDay()].charAt(0).toUpperCase() + GG[ref.getDay()].slice(1) + " " + ref.getDate() + " " + MESI[ref.getMonth()] + " " + ref.getFullYear(); }
+    else if (v === "s") {
+      var mon = mondayOf(ref); for (k = 0; k < 5; k++) d.push(addDays(mon, k));
+      title = "Settimana dal " + p2(d[0].getDate()) + "/" + p2(d[0].getMonth() + 1) + " al " + p2(d[4].getDate()) + "/" + p2(d[4].getMonth() + 1) + "/" + d[4].getFullYear();
+    } else if (v === "t") {
+      if (!items.length) { var m0 = mondayOf(ref); for (k = 0; k < 5; k++) d.push(addDays(m0, k)); }
+      else {
+        var a = day0(items.reduce(function (m, it) { return it.iniz < m ? it.iniz : m; }, items[0].iniz));
+        var b = day0(items.reduce(function (m, it) { return it.due > m ? it.due : m; }, items[0].due));
+        var cap = addDays(a, 365); if (b > cap) b = cap;
+        for (var x = a; x <= b; x = addDays(x, 1)) if (x.getDay() !== 0 && x.getDay() !== 6) d.push(x);
+        if (!d.length) d = [a];
+      }
+      title = "Tutte le attivit\u00e0";
+    } else {
+      var first = new Date(ref.getFullYear(), ref.getMonth(), 1), mo = mondayOf(first);
+      for (var w = 0; w < 6; w++) for (k = 0; k < 5; k++) d.push(addDays(mo, w * 7 + k));
+      title = MESI[first.getMonth()].charAt(0).toUpperCase() + MESI[first.getMonth()].slice(1) + " " + first.getFullYear();
+    }
+    return { days: d, title: title };
+  }
+  function ganttPayload() {
+    var gi = ganttItems(), all = gi.items, gd = ganttDays(all), dd = gd.days, nd = dd.length, now = new Date(), today = day0(now);
+    var t = dd.map(function (x) { return x.getTime(); });
+    var rows = [];
+    all.forEach(function (it) {
+      var d0 = day0(it.iniz).getTime(), dDue = day0(it.due).getTime(), dRet = day0(it.fine).getTime(), lim = Math.min(17 + it.strH, 20);
+      var vis = []; t.forEach(function (x, k) { if (x >= d0 && x <= dDue) vis.push(k); });
+      if (!vis.length) return;
+      var k1 = vis[0], k2 = vis[vis.length - 1];
+      var l1 = k1 * H + (t[k1] === d0 ? hourOff(hod(it.iniz)) : 0);
+      var dueVis = t[k2] === dDue, l2 = dueVis ? k2 * H + hourOff(hod(it.due)) : (k2 + 1) * H;
+      l2 = Math.max(l2, l1);
+      var segs = [];
+      for (var i = 0; i < vis.length; i++) {
+        var k = vis[i], d = t[k];
+        if (d > dRet) break;
+        var ws = d === d0 ? hod(it.iniz) : 8, re = d === dRet ? hod(it.fine) : lim;
+        var x1 = k * H + hourOff(ws), x2 = k * H + hourOff(re);
+        if (d === d0) x2 = Math.max(x2, x1 + 0.05);
+        if (x2 > x1) segs.push(x1, x2);
+      }
+      var a = it.a, tempo = a.TEMPO_STIMATO.trim() || "1h (non indicato)";
+      if (it.strH > 0) tempo += ", straordinario fino alle " + lim;
+      rows.push({ id: a.ID, mont: it.mont, att: a.ATTIVITA, stato: it.stato, late: it.stato !== "chiuso" && it.due < now, l1: l1, l2: l2, segs: segs, dueVis: dueVis,
+        tIni: dayLab(it.iniz) + " " + fmtT(it.iniz), tFine: dayLab(it.fine) + " " + fmtT(it.fine), tDue: dayLab(it.due) + " " + fmtT(it.due),
+        tempo: tempo, resp: a.RESPONSABILE.trim(), proj: a.PROJECT.trim(), note: a.NOTE.trim() });
+    });
+    var days = dd.map(function (x, k) {
+      return { lab: dayLab(x), short: p2(x.getDate()) + "/" + p2(x.getMonth() + 1), today: x.getTime() === today.getTime(),
+        wk: k === 0 || x.getDay() === 1 || (x.getTime() - t[k - 1]) > 1.5 * 86400000 };
+    });
+    var nowX = -1, kn = t.indexOf(today.getTime()), hn = hod(now);
+    if (kn >= 0 && hn >= 8 && hn <= 20) nowX = kn * H + hourOff(hn);
+    var n = rows.length, sub = n === 1 ? "1 riga" : n + " righe";
+    if (gi.skip) sub += ", " + gi.skip + " senza data/ora di inizio";
+    var empty = !all.length ? "Nessuna attivit\u00e0 con data e ora di inizio." :
+      "Nessuna attivit\u00e0 in questo periodo. Prova la vista \u201cTutte\u201d.";
+    return { key: $("gVista").value + "|" + t[0] + "|" + nd, title: gd.title, sub: sub, days: days, rows: rows, nowX: nowX, nowLab: fmtT(now), empty: empty };
+  }
+  var ZOOMS = [1, 1.5, 2, 3, 4, 6, 8], HOURS = ["08", "09", "10", "11", "12", "14", "15", "16", "17", "18", "19"];
+  function renderGantt(keep) {
+    var scroll = $("gScroll"), grid = $("gGrid");
+    if ($("vGantt").classList.contains("hidden") || scroll.clientWidth < 60) return;
+    var data = ganttPayload(), sl = scroll.scrollLeft, stp = scroll.scrollTop, same = keep && data.key === S.gKey;
+    S.gKey = data.key;
+    $("tip").style.display = "none";
+    grid.textContent = "";
+    $("gTitle").textContent = data.title; $("gSub").textContent = data.sub;
+    var days = data.days, rows = data.rows, nd = days.length;
+    var narrow = scroll.clientWidth < 640, labw = narrow ? Math.min(150, Math.round(scroll.clientWidth * 0.4)) : 330;
+    $("vGantt").classList.toggle("narrow", narrow);
+    grid.style.setProperty("--labw", labw + "px");
+    var avail = Math.max(scroll.clientWidth - labw - (narrow ? 14 : 34), 180);
+    var W = Math.round(Math.max(avail, nd * 46) * ZOOMS[S.zi]);
+    var xmax = nd * H, pxh = W / xmax, dayPx = W / nd;
+    var X = function (u) { return u / xmax * W; };
+    $("zLab").textContent = Math.round(ZOOMS[S.zi] * 100) + "%";
+    grid.style.width = (labw + W + 14) + "px";
+
+    var hrow = el("div", "hrow"), hl = el("div", "lab");
+    hl.appendChild(el("div", "c1", "Operatore")); hl.appendChild(el("div", "c2", "Attivit\u00e0"));
+    var htl = el("div", "tl"); htl.style.width = W + "px";
+    days.forEach(function (d, k) {
+      var c = el("div", "hd" + (d.today ? " today" : ""), dayPx >= 62 ? d.lab : (dayPx >= 34 ? d.short : (d.wk ? d.short : "")));
+      c.style.left = X(k * H) + "px"; c.style.width = dayPx + "px";
+      if (dayPx < 34 && !d.wk) c.style.borderLeftColor = "transparent";
+      htl.appendChild(c);
+      var spans = pxh >= 26 ? [[0, 1], [1, 1], [2, 1], [3, 1], [4, 1], [5, 1], [6, 1], [7, 1], [8, 1], [9, 1], [10, 1]]
+        : (pxh >= 9 ? [[0, 5], [5, 3], [8, 3]] : [[0, 8], [8, 3]]);
+      spans.forEach(function (sp) {
+        var j = sp[0], h = el("div", "hh" + (j >= 8 ? " ot" : ""), pxh >= 9 ? HOURS[j] : "");
+        h.style.left = X(k * H + j) + "px"; h.style.width = (sp[1] * pxh) + "px";
+        if (j === 0) h.style.borderLeftColor = (dayPx >= 34 || d.wk) ? "var(--grid-strong)" : "transparent";
+        if (pxh < 9 && j === 8) h.style.borderLeftColor = "transparent";
+        htl.appendChild(h);
+      });
+    });
+    if (data.nowX >= 0) {
+      htl.style.height = "64px";
+      var nl = el("div", "nowlab", "adesso " + data.nowLab);
+      nl.style.left = Math.min(Math.max(X(data.nowX), 38), W - 38) + "px"; htl.appendChild(nl);
+      var ns = el("div", "now"); ns.style.left = X(data.nowX) + "px"; ns.style.top = "46px"; htl.appendChild(ns);
+    }
+    hrow.appendChild(hl); hrow.appendChild(htl); grid.appendChild(hrow);
+
+    if (!rows.length) {
+      var em = el("div", "empty", data.empty); em.style.width = Math.min(labw + W, scroll.clientWidth) + "px"; em.style.position = "sticky"; em.style.left = "0";
+      grid.appendChild(em);
+      return;
+    }
+    function background(tl) {
+      for (var k = 0; k < nd; k++) {
+        var ot = el("div", "bg ot"); ot.style.left = X(k * H + 8) + "px"; ot.style.width = (3 * pxh) + "px"; tl.appendChild(ot);
+        if (pxh >= 9) {
+          for (var j = 1; j < H; j++) {
+            if (pxh < 26 && j !== 5 && j !== 8) continue;
+            var g = el("div", j === 5 ? "bg lunch" : "bg hl"); g.style.left = X(k * H + j) + "px"; tl.appendChild(g);
+          }
+        }
+        if (dayPx >= 34 || days[k].wk) {
+          var dl = el("div", (nd > 5 && days[k].wk && k > 0) ? "bg wl" : "bg dl"); dl.style.left = X(k * H) + "px"; tl.appendChild(dl);
+        }
+      }
+      if (data.nowX >= 0) { var n = el("div", "now"); n.style.left = X(data.nowX) + "px"; tl.appendChild(n); }
+    }
+    var prev = null, touch = window.matchMedia && window.matchMedia("(hover: none)").matches;
+    rows.forEach(function (r) {
+      var first = r.mont !== prev; prev = r.mont;
+      if (narrow && first) {
+        var g = el("div", "grp"), gl = el("div", "gl", r.mont); g.style.width = (labw + W + 14) + "px"; g.appendChild(gl); grid.appendChild(g);
+      }
+      var row = el("div", "row" + (first && !narrow ? " first" : ""));
+      var lab = el("div", "lab"), c1 = el("div", "c1"), c2 = el("div", "c2");
+      if (first) c1.appendChild(el("div", "mont", r.mont));
+      c2.appendChild(el("div", "att", r.att));
+      var chip = el("div", "gchip"); chip.appendChild(el("i", stCls(r.stato))); chip.appendChild(el("span", "", r.stato));
+      if (r.late) chip.appendChild(el("span", "late", "\u2022 in ritardo"));
+      c2.appendChild(chip); lab.appendChild(c1); lab.appendChild(c2);
+      var tl = el("div", "tl"); tl.style.width = W + "px";
+      background(tl);
+      if (r.l2 > r.l1) { var w = el("div", "win"); w.style.left = X(r.l1) + "px"; w.style.width = (X(r.l2) - X(r.l1)) + "px"; tl.appendChild(w); }
+      var lo = r.l1, hi = r.l2;
+      for (var s = 0; s + 1 < r.segs.length; s += 2) {
+        var b = el("div", "bar " + stCls(r.stato));
+        b.style.left = X(r.segs[s]) + "px"; b.style.width = Math.max(X(r.segs[s + 1]) - X(r.segs[s]), 4) + "px"; tl.appendChild(b);
+        lo = Math.min(lo, r.segs[s]); hi = Math.max(hi, r.segs[s + 1]);
+      }
+      if (r.dueVis) { var du = el("div", "due" + (r.late ? " late" : "")); du.style.left = X(r.l2) + "px"; tl.appendChild(du); }
+      var hit = el("button", "hit"); hit.type = "button"; hit.setAttribute("aria-label", r.att + ", " + r.mont + ", " + r.stato);
+      hit.style.left = (X(lo) - 8) + "px"; hit.style.width = Math.max(X(hi) - X(lo) + 16, 32) + "px";
+      if (!touch) {
+        hit.addEventListener("pointermove", function (e) { showTip(r, e.clientX, e.clientY); });
+        hit.addEventListener("pointerleave", function () { $("tip").style.display = "none"; });
+      }
+      hit.addEventListener("click", function () { $("tip").style.display = "none"; openForm(r.id); });
+      tl.appendChild(hit);
+      lab.addEventListener("click", function () { openForm(r.id); });
+      row.appendChild(lab); row.appendChild(tl); grid.appendChild(row);
+    });
+    if (same) { scroll.scrollLeft = sl; scroll.scrollTop = stp; }
+    else if (scroll.scrollWidth > scroll.clientWidth + 40) {
+      var u = data.nowX >= 0 ? data.nowX : rows[0].l1;
+      scroll.scrollLeft = Math.max(0, X(u) - (scroll.clientWidth - labw) / 3);
+    }
+  }
+  function showTip(r, x, y) {
+    var t = $("tip"); t.textContent = "";
+    t.appendChild(el("b", "", r.att));
+    var tb = el("table");
+    [["Operatore", r.mont], ["Stato", r.stato + (r.late ? " (in ritardo)" : "")], ["Inizio", r.tIni], ["Fine stimata", r.tFine], ["Scadenza", r.tDue],
+      ["Tempo stimato", r.tempo], ["Responsabile", r.resp], ["Progetto", r.proj], ["Note", r.note]].forEach(function (kv) {
+      if (!kv[1]) return;
+      var tr = el("tr"); tr.appendChild(el("td", "k", kv[0])); tr.appendChild(el("td", "", kv[1])); tb.appendChild(tr);
+    });
+    t.appendChild(tb); t.style.display = "block";
+    var w = t.offsetWidth, h = t.offsetHeight, px = x + 14, py = y + 16;
+    if (px + w > window.innerWidth - 6) px = Math.max(6, x - w - 10);
+    if (py + h > window.innerHeight - 6) py = Math.max(6, y - h - 10);
+    t.style.left = px + "px"; t.style.top = py + "px";
+  }
+  function shiftGantt(dir) {
+    var ref = parseD($("gRef").value) || day0(new Date()), v = $("gVista").value;
+    if (v === "g") { do { ref = addDays(ref, dir); } while (ref.getDay() === 0 || ref.getDay() === 6); }
+    else if (v === "s") ref = addDays(ref, 7 * dir);
+    else ref = new Date(ref.getFullYear(), ref.getMonth() + dir, 1);
+    $("gRef").value = fmtD(ref); renderGantt(false);
+  }
+
+  // ------------------------------------------------------------ viste e impostazioni
+  function renderAll() {
+    if (S.view === "vAtt") renderList(); else if (S.view === "vGantt") renderGantt(true); else renderLog();
+  }
+  function show(v) {
+    S.view = v;
+    ["vAtt", "vGantt", "vLog"].forEach(function (id) { $(id).classList.toggle("hidden", id !== v); });
+    Array.prototype.forEach.call(document.querySelectorAll("nav.tabs button"), function (b) { b.classList.toggle("on", b.getAttribute("data-v") === v); });
+    if (v === "vGantt") renderGantt(false); else renderAll();
+  }
+  function openSetup(first) {
+    $("sUser").value = S.user; $("sToken").value = S.token;
+    $("sMsg").classList.add("hidden");
+    $("sBack").classList.toggle("hidden", !!first);
+    $("sMore").classList.toggle("hidden", !S.token); $("sLinkHint").classList.toggle("hidden", !S.token);
+    $("sMeta").textContent = "Database: github.com/" + CFG.owner + "/" + CFG.repo + " (cartella " + CFG.dir + "/)";
+    $("setup").classList.remove("hidden");
+  }
+  function setupMsg(t, ok) { var m = $("sMsg"); m.textContent = t; m.className = "msg" + (ok ? " okmsg" : ""); }
+  function onSetupSave() {
+    var u = $("sUser").value.trim(), tk = $("sToken").value.trim();
+    if (!u) { setupMsg("Scrivi il tuo nome: serve per sapere chi ha fatto le modifiche."); return; }
+    if (!tk) { setupMsg("Incolla il token GitHub."); return; }
+    var oldT = S.token; S.token = tk; S.user = u;
+    $("sSave").disabled = true; setupMsg("Verifica del collegamento\u2026", true);
+    pull().then(function (st) {
+      $("sSave").disabled = false;
+      if (!st.ok) { S.token = oldT; setupMsg("Collegamento non riuscito: " + st.err + "."); return; }
+      store("ga_token", tk); store("ga_user", u);
+      S.online = true; okStatus(); $("setup").classList.add("hidden"); renderAll(); toast("Collegato al database");
+    });
+  }
+  function copyText(t) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t).then(function () { return true; }, function () { return false; });
+    return Promise.resolve(false);
+  }
+
+  // ------------------------------------------------------------ avvio
+  function init() {
+    S.token = load("ga_token"); S.user = load("ga_user");
+    // link di accesso: indirizzo#t=TOKEN (il pezzo dopo # non viene mandato al server della pagina)
+    var m = /[#&]t=([^&]+)/.exec(location.hash || "");
+    if (m) {
+      S.token = decodeURIComponent(m[1]); store("ga_token", S.token);
+      try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { location.hash = ""; }
+    }
+    $("gRef").value = fmtD(new Date());
+    $("gVista").value = window.innerWidth < 640 ? "g" : "s";
+    $("fStato").value = "";
+
+    Array.prototype.forEach.call(document.querySelectorAll("nav.tabs button"), function (b) { b.addEventListener("click", function () { show(b.getAttribute("data-v")); }); });
+    $("q").addEventListener("input", renderList); $("fStato").addEventListener("change", renderList);
+    $("btnNew").addEventListener("click", function () { openForm(""); });
+    $("btnSync").addEventListener("click", function () { if (!S.token) openSetup(true); else sync(false); });
+    $("btnSet").addEventListener("click", function () { openSetup(!S.token); });
+    $("fBack").addEventListener("click", closeForm); $("fSave").addEventListener("click", onSave);
+    $("fArch").addEventListener("click", function () { onRemove("archiviazione"); });
+    $("fDel").addEventListener("click", function () { onRemove("cancellazione"); });
+    $("sBack").addEventListener("click", function () { $("setup").classList.add("hidden"); });
+    $("sSave").addEventListener("click", onSetupSave);
+    $("sLink").addEventListener("click", function () {
+      var url = location.href.split("#")[0] + "#t=" + encodeURIComponent(S.token);
+      copyText(url).then(function (ok) { if (ok) toast("Link copiato"); else setupMsg(url, true); });
+    });
+    $("sOut").addEventListener("click", function () {
+      confirmBox("Scollegare questo dispositivo? Il token viene cancellato da qui, il database non cambia.", "Scollega").then(function (yes) {
+        if (!yes) return;
+        store("ga_token", null); S.token = ""; S.files = {}; rebuild(); S.online = false;
+        setStatus("Non collegato", true); renderAll(); openSetup(true);
+      });
+    });
+    $("gVista").addEventListener("change", function () { renderGantt(false); });
+    $("gRef").addEventListener("change", function () { renderGantt(false); });
+    $("gPrev").addEventListener("click", function () { shiftGantt(-1); }); $("gNext").addEventListener("click", function () { shiftGantt(1); });
+    $("gOggi").addEventListener("click", function () { $("gRef").value = fmtD(new Date()); renderGantt(false); });
+    function zoom(i) {
+      var sc = $("gScroll"), rel = (sc.scrollLeft + sc.clientWidth / 2) / Math.max(sc.scrollWidth, 1);
+      S.zi = Math.max(0, Math.min(ZOOMS.length - 1, i)); renderGantt(true);
+      sc.scrollLeft = rel * sc.scrollWidth - sc.clientWidth / 2;
+    }
+    $("zIn").addEventListener("click", function () { zoom(S.zi + 1); }); $("zOut").addEventListener("click", function () { zoom(S.zi - 1); });
+    var rt = null;
+    window.addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(function () { if (S.view === "vGantt") renderGantt(true); }, 120); });
+
+    function idle() { return $("sheet").classList.contains("hidden") && $("setup").classList.contains("hidden") && $("modal").classList.contains("hidden"); }
+    setInterval(function () { if (document.visibilityState === "visible" && idle()) sync(true); }, CFG.refresh * 1000);
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && idle()) sync(true); });
+
+    renderAll();
+    if (!S.token || !S.user) { setStatus("Non collegato", true); openSetup(true); }
+    else sync(false);
+  }
+  init();
+})();
+</script>
+</body>
+</html>
