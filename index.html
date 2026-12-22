@@ -212,7 +212,7 @@
         <option>aperto</option><option>in corso</option><option>in attesa</option><option>bloccato</option><option>chiuso</option>
       </select>
       <select id="fProj" aria-label="Filtro per project" title="Mostra solo le attivit&agrave; del project scelto"><option value="">Tutti i project</option></select>
-      <button class="tb" id="btnCsv" title="Carica pi&ugrave; attivit&agrave; da un file CSV">Carica CSV</button>
+      <button class="tb" id="btnCsv" title="Carica pi&ugrave; attivit&agrave; da un file CSV o Excel">Carica CSV / Excel</button>
     </div>
     <div class="scrolly"><div class="wrap" id="list"></div></div>
     <button class="fab" id="btnNew"><b>+</b>Nuova</button>
@@ -296,12 +296,13 @@
 <!-- impostazioni / primo avvio -->
 <div class="sheet hidden" id="csv">
   <header class="topbar"><button class="ib" id="cBack" aria-label="Chiudi"><span>&#10005;</span></button>
-    <div class="tt"><h1>Carica attivit&agrave; da CSV</h1></div></header>
+    <div class="tt"><h1>Carica attivit&agrave; da CSV o Excel</h1></div></header>
   <div class="scrolly"><div class="wrap">
     <div class="msg hidden" id="cMsg"></div>
-    <div class="hint" style="margin-bottom:12px">Compila il modello con Excel (una riga per attivit&agrave;), salvalo come CSV e sceglilo qui. Vengono aggiunte solo le attivit&agrave; nuove: quelle gi&agrave; presenti, con lo stesso nome, inizio e operatori, vengono saltate.</div>
-    <div class="btnrow"><button class="btn" id="cTpl">Scarica il modello CSV</button><button class="btn pri" id="cPick">Scegli il file CSV</button></div>
-    <input type="file" id="cFile" accept=".csv,text/csv,text/plain" class="hidden">
+    <div class="hint" style="margin-bottom:12px">Compila il modello con Excel, una riga per attivit&agrave;, e sceglilo qui: va bene sia il file Excel (.xlsx) sia il CSV. Vengono aggiunte solo le attivit&agrave; nuove: quelle gi&agrave; presenti, con lo stesso nome, inizio e operatori, vengono saltate.</div>
+    <div class="btnrow"><button class="btn" id="cTplX">Modello Excel</button><button class="btn" id="cTpl">Modello CSV</button></div>
+    <div class="btnrow"><button class="btn pri" id="cPick">Scegli il file (CSV o Excel)</button></div>
+    <input type="file" id="cFile" accept=".csv,.xlsx,.xlsm,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12" class="hidden">
     <div class="meta" id="cInfo"></div>
     <div class="btnrow hidden" id="cGoRow"><button class="btn pri" id="cGo">Carica</button></div>
   </div></div>
@@ -730,11 +731,7 @@
     var ex = ["ESEMPIO: Smontaggio pompa (cancella questa riga)", "11/01/2027", "08:00", "13/01/2027", "17:00", "Rossi, Bianchi", "12h", "aperto", "no",
       "0", "no", "off", "", "Verdi", "Camera vuoto", "STATO: aperto / in corso / bloccato / in attesa / chiuso. SHIFT: off / 6-14/14-22 / 8-17/14-22. DIPENDE_DA: nome dell'attivita' precedente."];
     var txt = "\ufeff" + CSVCOLS.join(";") + "\r\n" + ex.map(csvCell).join(";") + "\r\n";
-    var a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([txt], { type: "text/csv;charset=utf-8" }));
-    a.download = "modello_attivita.csv";
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    saveBlob(new Blob([txt], { type: "text/csv;charset=utf-8" }), "modello_attivita.csv");
   }
   function csvCell(v) { v = String(v); return /[";\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
   function parseCSV(text) {   // righe di celle; separatore ; , o tab riconosciuto dalla prima riga, campi tra virgolette ammessi
@@ -772,15 +769,15 @@
     return fmtD(t);
   }
   function siNo(v) { v = String(v || "").trim().toLowerCase(); return (v === "yes" || v === "y" || v === "x" || v === "1" || v === "true" || v === "vero" || v.charAt(0) === "s") ? "yes" : "no"; }
-  function csvPlan(text) {   // dal testo del CSV alle attivita' nuove da scrivere
-    var rows = parseCSV(text), hi = -1, k, i;
+  function csvPlan(rows) {   // dalle righe del file (CSV o Excel) alle attivita' nuove da scrivere
+    var hi = -1, k, i;
     for (k = 0; k < Math.min(rows.length, 10); k++) {
       if (rows[k].some(function (x) { return String(x).trim().toUpperCase() === "ATTIVITA"; })) { hi = k; break; }
     }
     if (hi < 0) return { err: "Nel file non trovo la colonna ATTIVITA: usa le intestazioni del modello." };
     var col = {};
     rows[hi].forEach(function (h, j) { h = String(h).trim().toUpperCase(); if (h === "OPERATORI") h = "MONTATORI"; if (h && col[h] === undefined) col[h] = j; });
-    var now = new Date(), used = {}, out = [], skip = 0, badDate = 0, badDep = 0, base = "Leonardo_" + fmtD(now) + "_" + fmtT(now) + ":" + p2(now.getSeconds());
+    var now = new Date(), used = {}, out = [], skip = 0, arch = 0, badDate = 0, badDep = 0, base = "Leonardo_" + fmtD(now) + "_" + fmtT(now) + ":" + p2(now.getSeconds());
     S.storico.forEach(function (r) { used[r.ID] = true; });
     var key = function (a) { return [a.ATTIVITA.trim().toLowerCase(), a.STARTING_DATE, a.H_STARTING, a.MONTATORI.trim().toLowerCase()].join("|"); };
     var have = {}; S.att.forEach(function (a) { have[key(a)] = a.ID; });
@@ -789,6 +786,7 @@
       var get = function (name) { var j = col[name]; return (j === undefined || rows[i][j] === undefined) ? "" : String(rows[i][j]).trim(); };
       var nome = get("ATTIVITA");
       if (!nome || nome.toUpperCase().indexOf("ESEMPIO:") === 0) continue;
+      if (siNo(get("ARCHIVIARE")) === "yes") { arch++; continue; }   // righe archiviate del vecchio Excel
       var rec = {}; ATT.forEach(function (f) { rec[f] = ""; });
       rec.ATTIVITA = nome;
       ["STARTING_DATE", "DUE_DAY"].forEach(function (f) { var d = csvDate(get(f)); if (d === null) { badDate++; d = ""; } rec[f] = d; });
@@ -821,7 +819,128 @@
       delete rec._dep; delete rec._old;
       out.push(rec);
     });
-    return { recs: out, skip: skip, badDate: badDate, badDep: badDep };
+    return { recs: out, skip: skip, arch: arch, badDate: badDate, badDep: badDep };
+  }
+  // --- file Excel (.xlsx / .xlsm): un archivio zip con dentro fogli XML, letto senza librerie
+  function u16(b, o) { return b[o] | (b[o + 1] << 8); }
+  function u32(b, o) { return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0; }
+  function zipList(b) {   // nome -> posizione dei dati, letti dall'indice in fondo all'archivio
+    var e = -1, i, out = {};
+    for (i = b.length - 22; i >= Math.max(0, b.length - 66000); i--) { if (u32(b, i) === 0x06054b50) { e = i; break; } }
+    if (e < 0) throw new Error("zip");
+    var n = u16(b, e + 10), p = u32(b, e + 16), td = new TextDecoder("utf-8");
+    for (i = 0; i < n && p + 46 <= b.length && u32(b, p) === 0x02014b50; i++) {
+      var nl = u16(b, p + 28), xl = u16(b, p + 30), cl = u16(b, p + 32);
+      out[td.decode(b.subarray(p + 46, p + 46 + nl))] = { m: u16(b, p + 10), cs: u32(b, p + 20), off: u32(b, p + 42) };
+      p += 46 + nl + xl + cl;
+    }
+    return out;
+  }
+  function zipText(b, list, name) {   // testo di un file dell'archivio ("" se non c'e')
+    var f = list[name];
+    if (!f) return Promise.resolve("");
+    var st = f.off + 30 + u16(b, f.off + 26) + u16(b, f.off + 28), raw = b.subarray(st, st + f.cs);
+    if (f.m === 0) return Promise.resolve(new TextDecoder("utf-8").decode(raw));
+    if (f.m !== 8) return Promise.reject(new Error("zip"));
+    var ds;
+    try { ds = new DecompressionStream("deflate-raw"); } catch (e) { return Promise.reject(new Error("vecchio")); }
+    return new Response(new Blob([raw]).stream().pipeThrough(ds)).text();
+  }
+  function xmlDoc(t) { return new DOMParser().parseFromString(t, "application/xml"); }
+  function tags(node, name) { return Array.prototype.slice.call(node.getElementsByTagNameNS("*", name)); }
+  function colIndex(ref) {   // "B7" -> 1
+    var m = /^([A-Z]+)/.exec(String(ref || "").toUpperCase()), n = 0, i;
+    if (!m) return -1;
+    for (i = 0; i < m[1].length; i++) n = n * 26 + (m[1].charCodeAt(i) - 64);
+    return n - 1;
+  }
+  function xlsxRows(buf) {   // righe del foglio INPUT_ATTIVITA (o del primo foglio): celle {v: testo, n: true se numero}
+    var b = new Uint8Array(buf), list = zipList(b);
+    return Promise.all([zipText(b, list, "xl/workbook.xml"), zipText(b, list, "xl/_rels/workbook.xml.rels"), zipText(b, list, "xl/sharedStrings.xml")]).then(function (r) {
+      if (!r[0]) throw new Error("zip");
+      var sheets = tags(xmlDoc(r[0]), "sheet"), rel = {}, strs = [];
+      if (!sheets.length) throw new Error("zip");
+      tags(xmlDoc(r[1] || "<x/>"), "Relationship").forEach(function (x) { rel[x.getAttribute("Id")] = x.getAttribute("Target"); });
+      var sh = sheets.filter(function (x) { return (x.getAttribute("name") || "").trim().toUpperCase() === "INPUT_ATTIVITA"; })[0] || sheets[0];
+      var rid = sh.getAttribute("r:id") || sh.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id");
+      var tg = rel[rid] || "worksheets/sheet1.xml";
+      tg = tg.charAt(0) === "/" ? tg.slice(1) : "xl/" + tg;
+      if (r[2]) tags(xmlDoc(r[2]), "si").forEach(function (si) {
+        strs.push(tags(si, "t").filter(function (t) { return t.parentNode.localName !== "rPh"; }).map(function (t) { return t.textContent; }).join(""));
+      });
+      return zipText(b, list, tg).then(function (xml) {
+        if (!xml) throw new Error("zip");
+        var rows = [];
+        tags(xmlDoc(xml), "row").forEach(function (row) {
+          var ri = (+row.getAttribute("r") || rows.length + 1) - 1, next = 0;
+          while (rows.length <= ri) rows.push([]);
+          tags(row, "c").forEach(function (c) {
+            var ci = colIndex(c.getAttribute("r")), t = c.getAttribute("t") || "n", v = tags(c, "v")[0], val = v ? v.textContent : "";
+            if (ci < 0) ci = next;
+            next = ci + 1;
+            if (t === "s") val = strs[+val] || "";
+            else if (t === "inlineStr") val = tags(c, "t").map(function (x) { return x.textContent; }).join("");
+            else if (t === "e") val = "";
+            while (rows[ri].length < ci) rows[ri].push({ v: "", n: false });
+            rows[ri][ci] = { v: String(val), n: t === "n" && val !== "" && isFinite(Number(val)) };
+          });
+        });
+        return rows;
+      });
+    });
+  }
+  function xlsxToText(rows) {   // celle -> testo come nel CSV: i numeri di Excel nelle colonne di date e ore diventano gg/mm/aaaa e hh:mm
+    var hi = -1, k, kind = {};
+    for (k = 0; k < Math.min(rows.length, 10); k++) {
+      if (rows[k].some(function (c) { return c && c.v.trim().toUpperCase() === "ATTIVITA"; })) { hi = k; break; }
+    }
+    if (hi >= 0) rows[hi].forEach(function (c, j) {
+      var h = c ? c.v.trim().toUpperCase() : "";
+      if (h === "STARTING_DATE" || h === "DUE_DAY") kind[j] = "d"; else if (h === "H_STARTING" || h === "DUE_H") kind[j] = "h";
+    });
+    return rows.map(function (row, i) {
+      return row.map(function (c, j) {
+        if (!c) return "";
+        if (!c.n || i <= hi) return c.v;
+        var x = Number(c.v);
+        if (kind[j] === "d") { var d = new Date(Date.UTC(1899, 11, 30) + Math.floor(x) * 86400000); return d.getUTCFullYear() + "-" + p2(d.getUTCMonth() + 1) + "-" + p2(d.getUTCDate()); }
+        if (kind[j] === "h") return hourStr(x < 1 ? x * 24 : (x <= 24 ? x : (x % 1) * 24));
+        return String(Math.round(x * 1e6) / 1e6);
+      });
+    }).filter(function (r) { return r.some(function (x) { return String(x).trim() !== ""; }); });
+  }
+  function fileRows(f, buf) {   // righe di testo del file scelto, CSV o Excel
+    var b = new Uint8Array(buf), nome = f.name.toLowerCase();
+    if (b.length > 3 && b[0] === 0x50 && b[1] === 0x4b) {   // archivio zip = .xlsx / .xlsm
+      return Promise.resolve().then(function () { return xlsxRows(buf); }).then(xlsxToText).catch(function (e) {
+        throw new Error(e && e.message === "vecchio" ? "Questo browser non riesce ad aprire i file Excel: salva il file come CSV e carica quello."
+          : "Non riesco a leggere questo file Excel. Salvalo come .xlsx oppure come CSV e riprova.");
+      });
+    }
+    if (/\.xls$/.test(nome) || (b.length > 3 && b[0] === 0xd0 && b[1] === 0xcf)) {
+      return Promise.reject(new Error("Il vecchio formato .xls non \u00e8 supportato: salva il file come .xlsx oppure come CSV."));
+    }
+    var text;
+    try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+    catch (e) { text = new TextDecoder("windows-1252").decode(buf); }   // CSV salvato da Excel senza UTF-8
+    return Promise.resolve(parseCSV(text));
+  }
+  function xlsxTemplate() {   // il modello Excel sta nel repository dei dati: si scarica con il token
+    csvMsg("Scarico il modello\u2026", true);
+    fetch("https://api.github.com/repos/" + CFG.owner + "/" + CFG.repo + "/contents/modello_attivita.xlsx?ref=" + CFG.branch,
+      { headers: { "Accept": "application/vnd.github.raw", "Authorization": "Bearer " + S.token, "X-GitHub-Api-Version": "2022-11-28" }, cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.blob(); })
+      .then(function (bl) {
+        $("cMsg").classList.add("hidden");
+        saveBlob(new Blob([bl], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "modello_attivita.xlsx");
+      })
+      .catch(function () { csvMsg("Non riesco a scaricare il modello Excel. Usa il modello CSV: si apre con Excel allo stesso modo."); });
+  }
+  function saveBlob(blob, name) {
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
   }
   function onCsvFile() {
     var f = $("cFile").files[0];
@@ -830,22 +949,22 @@
     var rd = new FileReader();
     rd.onerror = function () { csvMsg("Non riesco a leggere il file."); };
     rd.onload = function () {
-      var buf = rd.result, text;
-      try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
-      catch (e) { text = new TextDecoder("windows-1252").decode(buf); }   // CSV salvato da Excel senza UTF-8
-      var plan = csvPlan(text);
-      if (plan.err) { csvMsg(plan.err); return; }
-      S.csv = plan;
-      var t = f.name + ": " + plan.recs.length + " attivit\u00e0 " + (plan.recs.length === 1 ? "nuova" : "nuove");
-      if (plan.skip) t += ", " + plan.skip + (plan.skip === 1 ? " gi\u00e0 presente (saltata)" : " gi\u00e0 presenti (saltate)");
-      if (plan.badDate) t += ". Attenzione: " + (plan.badDate === 1 ? "1 data non riconosciuta (lasciata vuota" : plan.badDate + " date non riconosciute (lasciate vuote") + "; usa gg/mm/aaaa)";
-      if (plan.badDep) t += ". Attenzione: " + (plan.badDep === 1 ? "1 voce di DIPENDE_DA non trovata (ignorata)" : plan.badDep + " voci di DIPENDE_DA non trovate (ignorate)");
-      t += ".";
-      if (!plan.recs.length && !plan.skip) t = f.name + ": nessuna attivit\u00e0 da caricare (la riga che inizia con ESEMPIO: viene ignorata).";
-      if (plan.recs.length) t += " Nuove: " + plan.recs.slice(0, 12).map(function (r) { return r.ATTIVITA; }).join("; ") + (plan.recs.length > 12 ? "\u2026" : "") + ".";
-      $("cInfo").textContent = t;
-      $("cGo").textContent = "Carica " + plan.recs.length + " attivit\u00e0";
-      $("cGoRow").classList.toggle("hidden", !plan.recs.length);
+      fileRows(f, rd.result).then(function (rows) {
+        var plan = csvPlan(rows);
+        if (plan.err) { csvMsg(plan.err); return; }
+        S.csv = plan;
+        var t = f.name + ": " + plan.recs.length + " attivit\u00e0 " + (plan.recs.length === 1 ? "nuova" : "nuove");
+        if (plan.skip) t += ", " + plan.skip + (plan.skip === 1 ? " gi\u00e0 presente (saltata)" : " gi\u00e0 presenti (saltate)");
+        if (plan.arch) t += ", " + plan.arch + (plan.arch === 1 ? " archiviata nel file (saltata)" : " archiviate nel file (saltate)");
+        if (plan.badDate) t += ". Attenzione: " + (plan.badDate === 1 ? "1 data non riconosciuta (lasciata vuota" : plan.badDate + " date non riconosciute (lasciate vuote") + "; usa gg/mm/aaaa)";
+        if (plan.badDep) t += ". Attenzione: " + (plan.badDep === 1 ? "1 voce di DIPENDE_DA non trovata (ignorata)" : plan.badDep + " voci di DIPENDE_DA non trovate (ignorate)");
+        t += ".";
+        if (!plan.recs.length && !plan.skip && !plan.arch) t = f.name + ": nessuna attivit\u00e0 da caricare (la riga che inizia con ESEMPIO: viene ignorata).";
+        if (plan.recs.length) t += " Nuove: " + plan.recs.slice(0, 12).map(function (r) { return r.ATTIVITA; }).join("; ") + (plan.recs.length > 12 ? "\u2026" : "") + ".";
+        $("cInfo").textContent = t;
+        $("cGo").textContent = "Carica " + plan.recs.length + " attivit\u00e0";
+        $("cGoRow").classList.toggle("hidden", !plan.recs.length);
+      }).catch(function (e) { csvMsg((e && e.message) || "Non riesco a leggere il file."); });
     };
     rd.readAsArrayBuffer(f);
   }
@@ -855,7 +974,7 @@
     $("cGo").disabled = true; csvMsg("Scrittura nel database\u2026", true);
     var logs = plan.recs.map(function (r) { return makeLog(r, "inserimento"); });
     var path = CFG.dir + "/storico-" + logs[0].DATA_LOG.slice(0, 7) + ".jsonl";
-    appendLine(path, logs.map(function (L) { return JSON.stringify(L); }).join("\n"), "importazione da CSV: " + logs.length + " attivita'").then(function (st) {
+    appendLine(path, logs.map(function (L) { return JSON.stringify(L); }).join("\n"), "importazione da file: " + logs.length + " attivita'").then(function (st) {
       $("cGo").disabled = false; rebuild();
       if (!st.ok) { csvMsg("Attivit\u00e0 NON caricate: " + st.err); return; }
       S.csv = null; $("csv").classList.add("hidden"); okStatus(); renderAll(); toast(logs.length === 1 ? "1 attivit\u00e0 caricata" : logs.length + " attivit\u00e0 caricate");
@@ -1319,6 +1438,7 @@
     $("btnCsv").addEventListener("click", openCsv);
     $("cBack").addEventListener("click", function () { $("csv").classList.add("hidden"); });
     $("cTpl").addEventListener("click", csvTemplate);
+    $("cTplX").addEventListener("click", xlsxTemplate);
     $("cPick").addEventListener("click", function () { $("cFile").value = ""; $("cFile").click(); });
     $("cFile").addEventListener("change", onCsvFile);
     $("cGo").addEventListener("click", onCsvGo);
