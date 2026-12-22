@@ -173,6 +173,7 @@
   .bg.we { background: rgba(25, 25, 25, 0.055); }
   .hd.we, .hh.we { background: rgba(25, 25, 25, 0.055); } .hd.we { color: var(--text-secondary); }
   .sw.we { background: rgba(25, 25, 25, 0.09); }
+  .bg.festa, .hd.festa, .hh.festa, .sw.festa { background: #cfe2f8; }
   .emg { color: var(--text-primary); font-weight: 600; font-size: 12.5px; white-space: nowrap; }
   .gchip .emg { font-size: 11px; }
   svg.deps { position: absolute; top: 0; pointer-events: none; z-index: 2; overflow: visible; }
@@ -258,7 +259,7 @@
       <span class="it"><span class="sw attesa"></span>in attesa</span><span class="it"><span class="sw bloccato"></span>bloccato</span>
       <span class="it"><span class="sw chiuso"></span>chiuso</span><span class="it"><span class="key-line"></span>scadenza</span>
       <span class="it"><span class="key-dep"></span>dipendenza</span>
-      <span class="it"><span class="sw ot"></span><span id="legOt">straordinario 17-20</span></span><span class="it"><span class="sw we"></span>fine settimana</span>
+      <span class="it"><span class="sw ot"></span><span id="legOt">straordinario 17-20</span></span><span class="it"><span class="sw we"></span>fine settimana</span><span class="it"><span class="sw festa"></span>giorno di festa</span>
     </div>
     <div class="gscroll" id="gScroll"><div class="ggrid" id="gGrid"></div></div>
   </section>
@@ -416,6 +417,20 @@
     if (h <= 8) return 0; if (h <= 13) return h - 8; if (h <= 14) return 5; if (h <= 20) return h - 9; return 11;
   }
   function isWe(d) { return d.getDay() === 0 || d.getDay() === 6; }
+  var FESTE = { "1-1": "Capodanno", "6-1": "Epifania", "25-4": "Liberazione", "1-5": "Festa del lavoro", "2-6": "Festa della Repubblica",
+    "15-8": "Ferragosto", "4-10": "San Francesco", "1-11": "Ognissanti", "8-12": "Immacolata", "25-12": "Natale", "26-12": "Santo Stefano" };
+  function festa(d) {   // nome della festivita' nazionale italiana, "" se il giorno non e' di festa
+    var y = d.getFullYear(), n = FESTE[d.getDate() + "-" + (d.getMonth() + 1)] || "";
+    if (n === "San Francesco" && y < 2026) n = "";   // festa nazionale dal 2026
+    if (n) return n;
+    var p = pasqua(y), t = day0(d).getTime();
+    return t === p.getTime() ? "Pasqua" : (t === addDays(p, 1).getTime() ? "Luned\u00ec dell'Angelo" : "");
+  }
+  function pasqua(y) {   // domenica di Pasqua (calendario gregoriano)
+    var a = y % 19, b = Math.floor(y / 100), c = y % 100, h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+    var l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - c % 4) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), q = h + l - 7 * m + 114;
+    return new Date(y, Math.floor(q / 31) - 1, q % 31 + 1);
+  }
   function shiftCode(v) {   // campo SHIFT in forma normale: "off", "6-14/14-22" oppure "8-17/14-22"
     v = String(v || "").replace(/\s+/g, "").toLowerCase().replace(/\./g, ":").replace(/:00/g, "");
     if (v.indexOf("6-14") === 0 || v.indexOf("06-14") === 0) return "6-14/14-22";
@@ -1287,7 +1302,7 @@
       r.deps = dep; r.tDip = nomi.join("; "); r.badDip = anyBad;
     });
     var days = dd.map(function (x, k) {
-      return { we: isWe(x), lab: dayLab(x), short: p2(x.getDate()) + "/" + p2(x.getMonth() + 1), today: x.getTime() === today.getTime(),
+      return { we: isWe(x), festa: festa(x), lab: dayLab(x), short: p2(x.getDate()) + "/" + p2(x.getMonth() + 1), today: x.getTime() === today.getTime(),
         wk: k === 0 || x.getDay() === 1 || (x.getTime() - t[k - 1]) > 1.5 * 86400000 };
     });
     var nowX = -1, kn = t.indexOf(today.getTime()), hn = hod(now);
@@ -1328,13 +1343,13 @@
     hl.appendChild(el("div", "c1", "Operatore")); hl.appendChild(el("div", "c2", "Attivit\u00e0"));
     var htl = el("div", "tl"); htl.style.width = W + "px";
     days.forEach(function (d, k) {
-      var c = el("div", "hd" + (d.today ? " today" : "") + (d.we ? " we" : ""), dayPx >= 62 ? d.lab : (dayPx >= 34 ? d.short : (d.wk ? d.short : "")));
-      c.style.left = X(k * H) + "px"; c.style.width = dayPx + "px";
+      var c = el("div", "hd" + (d.today ? " today" : "") + (d.festa ? " festa" : (d.we ? " we" : "")), dayPx >= 62 ? d.lab : (dayPx >= 34 ? d.short : (d.wk ? d.short : "")));
+      c.style.left = X(k * H) + "px"; c.style.width = dayPx + "px"; c.title = d.lab + (d.festa ? " - " + d.festa : "");
       if (dayPx < 34 && !d.wk) c.style.borderLeftColor = "transparent";
       htl.appendChild(c);
       var spans = pxh >= 26 ? HOURS.map(function (x, j) { return [j, 1]; }) : (pxh >= midPx ? pairs(ax.mid) : pairs(ax.low));
       spans.forEach(function (sp) {
-        var j = sp[0], h = el("div", "hh" + (d.we ? " we" : (inBand(j) ? " ot" : "")), (pxh >= midPx && sp[1] * pxh >= 17) ? HOURS[j] : "");
+        var j = sp[0], h = el("div", "hh" + (d.festa ? " festa" : d.we ? " we" : (inBand(j) ? " ot" : "")), (pxh >= midPx && sp[1] * pxh >= 17) ? HOURS[j] : "");
         h.style.left = X(k * H + j) + "px"; h.style.width = (sp[1] * pxh) + "px";
         if (j === 0) h.style.borderLeftColor = (dayPx >= 34 || d.wk) ? "var(--grid-strong)" : "transparent";
         if (pxh < midPx && j !== 0) h.style.borderLeftColor = "transparent";
@@ -1356,8 +1371,8 @@
     }
     function background(tl) {
       for (var k = 0; k < nd; k++) {
-        if (days[k].we) {
-          var we = el("div", "bg we"); we.style.left = X(k * H) + "px"; we.style.width = (H * pxh) + "px"; tl.appendChild(we);
+        if (days[k].we || days[k].festa) {
+          var we = el("div", days[k].festa ? "bg festa" : "bg we"); we.style.left = X(k * H) + "px"; we.style.width = (H * pxh) + "px"; tl.appendChild(we);
         } else {
           for (var q = 0; q < bands.length; q++) {
             var ot = el("div", "bg ot"); ot.style.left = X(k * H + bands[q][0]) + "px"; ot.style.width = (bands[q][1] * pxh) + "px"; tl.appendChild(ot);
