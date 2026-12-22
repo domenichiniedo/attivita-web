@@ -173,6 +173,7 @@
   .bg.we { background: rgba(25, 25, 25, 0.055); }
   .hd.we, .hh.we { background: rgba(25, 25, 25, 0.055); } .hd.we { color: var(--text-secondary); }
   .sw.we { background: rgba(25, 25, 25, 0.09); }
+  .bg.festa, .hd.festa, .hh.festa, .sw.festa { background: #cfe2f8; }
   .emg { color: var(--text-primary); font-weight: 600; font-size: 12.5px; white-space: nowrap; }
   .gchip .emg { font-size: 11px; }
   svg.deps { position: absolute; top: 0; pointer-events: none; z-index: 2; overflow: visible; }
@@ -258,7 +259,7 @@
       <span class="it"><span class="sw attesa"></span>in attesa</span><span class="it"><span class="sw bloccato"></span>bloccato</span>
       <span class="it"><span class="sw chiuso"></span>chiuso</span><span class="it"><span class="key-line"></span>scadenza</span>
       <span class="it"><span class="key-dep"></span>dipendenza</span>
-      <span class="it"><span class="sw ot"></span><span id="legOt">straordinario 17-20</span></span><span class="it"><span class="sw we"></span>fine settimana</span>
+      <span class="it"><span class="sw ot"></span><span id="legOt">straordinario 17-20</span></span><span class="it"><span class="sw we"></span>fine settimana</span><span class="it"><span class="sw festa"></span>giorno di festa</span>
     </div>
     <div class="gscroll" id="gScroll"><div class="ggrid" id="gGrid"></div></div>
   </section>
@@ -299,7 +300,7 @@
       <div class="field"><label for="f_STATO">Stato</label><select id="f_STATO"><option>aperto</option><option>in corso</option><option>bloccato</option><option>in attesa</option><option>chiuso</option></select></div>
       <div class="field"><label for="f_DONE">Fatta (DONE)</label><select id="f_DONE"><option>no</option><option>yes</option></select></div>
     </div>
-    <div class="field"><label for="f_EMERGENZA">Emergenza</label><select id="f_EMERGENZA"><option value="no">no</option><option value="yes">s&igrave;, anche sabato e domenica</option></select></div>
+    <div class="field"><label for="f_EMERGENZA">Emergenza</label><select id="f_EMERGENZA"><option value="no">no</option><option value="yes">s&igrave;, anche sabato, domenica e feste</option></select></div>
     <div class="field"><label for="f_SHIFT">Turni (shift)</label><select id="f_SHIFT"><option value="off">off: orario normale 8-13 e 14-17</option><option value="6-14/14-22">on: turni 6-14 e 14-22</option><option value="8-17/14-22">on: turni 8-17 e 14-22</option></select></div>
     <div class="field"><label>Dipende da (attivit&agrave; che devono finire prima)</label><div class="deplist" id="fDeps"></div></div>
     <div class="two">
@@ -416,6 +417,20 @@
     if (h <= 8) return 0; if (h <= 13) return h - 8; if (h <= 14) return 5; if (h <= 20) return h - 9; return 11;
   }
   function isWe(d) { return d.getDay() === 0 || d.getDay() === 6; }
+  var FESTE = { "1-1": "Capodanno", "6-1": "Epifania", "25-4": "Liberazione", "1-5": "Festa del lavoro", "2-6": "Festa della Repubblica",
+    "15-8": "Ferragosto", "4-10": "San Francesco", "1-11": "Ognissanti", "8-12": "Immacolata", "25-12": "Natale", "26-12": "Santo Stefano" };
+  function festa(d) {   // nome della festivita' nazionale italiana, "" se il giorno non e' di festa
+    var y = d.getFullYear(), n = FESTE[d.getDate() + "-" + (d.getMonth() + 1)] || "";
+    if (n === "San Francesco" && y < 2026) n = "";   // festa nazionale dal 2026
+    if (n) return n;
+    var p = pasqua(y), t = day0(d).getTime();
+    return t === p.getTime() ? "Pasqua" : (t === addDays(p, 1).getTime() ? "Luned\u00ec dell'Angelo" : "");
+  }
+  function pasqua(y) {   // domenica di Pasqua (calendario gregoriano)
+    var a = y % 19, b = Math.floor(y / 100), c = y % 100, h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+    var l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - c % 4) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), q = h + l - 7 * m + 114;
+    return new Date(y, Math.floor(q / 31) - 1, q % 31 + 1);
+  }
   function shiftCode(v) {   // campo SHIFT in forma normale: "off", "6-14/14-22" oppure "8-17/14-22"
     v = String(v || "").replace(/\s+/g, "").toLowerCase().replace(/\./g, ":").replace(/:00/g, "");
     if (v.indexOf("6-14") === 0 || v.indexOf("06-14") === 0) return "6-14/14-22";
@@ -427,21 +442,22 @@
     if (shift === "8-17/14-22") return [[8, 13], [14, 22]];
     return [[8, 13], [14, Math.min(17 + strH, 20)]];
   }
-  function nextWorkStart(t0, blocks, weekendOk) {   // primo istante lavorativo da t0 in poi
+  function isOff(d) { return isWe(d) || festa(d) !== ""; }   // giorno non lavorativo: sabato, domenica o festa
+  function nextWorkStart(t0, blocks, festOk) {   // primo istante lavorativo da t0 in poi
     var d = day0(t0), h = hod(t0), g, b;
     for (g = 0; g < 30; g++) {
-      if (!(isWe(d) && !weekendOk)) {
+      if (!(isOff(d) && !festOk)) {
         for (b = 0; b < blocks.length; b++) if (h < blocks[b][1]) return atHour(d, Math.max(h, blocks[b][0]));
       }
       d = addDays(d, 1); h = 0;
     }
     return atHour(d, h);
   }
-  function addWorkHours(t0, hrs, blocks, weekendOk) {   // solo ore lavorative: le fasce di blocks, lun-ven (emergenze: anche sab-dom)
+  function addWorkHours(t0, hrs, blocks, festOk) {   // solo ore lavorative: le fasce di blocks, lun-ven non di festa (emergenze: tutti i giorni)
     var rem = hrs, d = day0(t0), h = hod(t0), guard = 0;
     while (rem > 1e-9 && guard < 1000) {
       guard++;
-      if (isWe(d) && !weekendOk) { d = addDays(d, 1); h = 0; continue; }
+      if (isOff(d) && !festOk) { d = addDays(d, 1); h = 0; continue; }
       for (var b = 0; b < blocks.length; b++) {
         var s = Math.max(h, blocks[b][0]), e = blocks[b][1];
         if (s >= e) continue;
@@ -1262,7 +1278,7 @@
       for (var i = 0; i < vis.length; i++) {
         var k = vis[i], d = t[k];
         if (d > dRet) break;
-        if (isWe(dd[k]) && !it.emerg) continue;   // sabato e domenica solo per le emergenze
+        if (isOff(dd[k]) && !it.emerg) continue;   // sabato, domenica e feste solo per le emergenze
         // un tratto per ogni fascia lavorata; sull'asse normale la pausa e' compressa e i due tratti si uniscono
         var ws = d === d0 ? hod(it.iniz) : 0, re = d === dRet ? hod(it.fine) : 24, n0 = segs.length;
         for (var b = 0; b < it.blocks.length; b++) {
@@ -1301,7 +1317,7 @@
       r.deps = dep; r.tDip = nomi.join("; "); r.badDip = anyBad;
     });
     var days = dd.map(function (x, k) {
-      return { we: isWe(x), lab: dayLab(x), short: p2(x.getDate()) + "/" + p2(x.getMonth() + 1), today: x.getTime() === today.getTime(),
+      return { we: isWe(x), festa: festa(x), lab: dayLab(x), short: p2(x.getDate()) + "/" + p2(x.getMonth() + 1), today: x.getTime() === today.getTime(),
         wk: k === 0 || x.getDay() === 1 || (x.getTime() - t[k - 1]) > 1.5 * 86400000 };
     });
     var nowX = -1, kn = t.indexOf(today.getTime()), hn = hod(now);
@@ -1342,13 +1358,13 @@
     hl.appendChild(el("div", "c1", "Operatore")); hl.appendChild(el("div", "c2", "Attivit\u00e0"));
     var htl = el("div", "tl"); htl.style.width = W + "px";
     days.forEach(function (d, k) {
-      var c = el("div", "hd" + (d.today ? " today" : "") + (d.we ? " we" : ""), dayPx >= 62 ? d.lab : (dayPx >= 34 ? d.short : (d.wk ? d.short : "")));
-      c.style.left = X(k * H) + "px"; c.style.width = dayPx + "px";
+      var c = el("div", "hd" + (d.today ? " today" : "") + (d.festa ? " festa" : (d.we ? " we" : "")), dayPx >= 62 ? d.lab : (dayPx >= 34 ? d.short : (d.wk ? d.short : "")));
+      c.style.left = X(k * H) + "px"; c.style.width = dayPx + "px"; c.title = d.lab + (d.festa ? " - " + d.festa : "");
       if (dayPx < 34 && !d.wk) c.style.borderLeftColor = "transparent";
       htl.appendChild(c);
       var spans = pxh >= 26 ? HOURS.map(function (x, j) { return [j, 1]; }) : (pxh >= midPx ? pairs(ax.mid) : pairs(ax.low));
       spans.forEach(function (sp) {
-        var j = sp[0], h = el("div", "hh" + (d.we ? " we" : (inBand(j) ? " ot" : "")), (pxh >= midPx && sp[1] * pxh >= 17) ? HOURS[j] : "");
+        var j = sp[0], h = el("div", "hh" + (d.festa ? " festa" : d.we ? " we" : (inBand(j) ? " ot" : "")), (pxh >= midPx && sp[1] * pxh >= 17) ? HOURS[j] : "");
         h.style.left = X(k * H + j) + "px"; h.style.width = (sp[1] * pxh) + "px";
         if (j === 0) h.style.borderLeftColor = (dayPx >= 34 || d.wk) ? "var(--grid-strong)" : "transparent";
         if (pxh < midPx && j !== 0) h.style.borderLeftColor = "transparent";
@@ -1370,8 +1386,8 @@
     }
     function background(tl) {
       for (var k = 0; k < nd; k++) {
-        if (days[k].we) {
-          var we = el("div", "bg we"); we.style.left = X(k * H) + "px"; we.style.width = (H * pxh) + "px"; tl.appendChild(we);
+        if (days[k].we || days[k].festa) {
+          var we = el("div", days[k].festa ? "bg festa" : "bg we"); we.style.left = X(k * H) + "px"; we.style.width = (H * pxh) + "px"; tl.appendChild(we);
         } else {
           for (var q = 0; q < bands.length; q++) {
             var ot = el("div", "bg ot"); ot.style.left = X(k * H + bands[q][0]) + "px"; ot.style.width = (bands[q][1] * pxh) + "px"; tl.appendChild(ot);
@@ -1469,7 +1485,7 @@
     t.appendChild(el("b", "", r.att));
     var tb = el("table");
     [["Operatore", r.mont], ["Stato", r.stato + (r.late ? " (in ritardo)" : "")], ["Inizio", r.tIni], ["Fine stimata", r.tFine], ["Scadenza", r.tDue],
-      ["Tempo stimato", r.tempo], ["Emergenza", r.emerg ? "s\u00ec, anche sabato e domenica" : ""], ["Turni", r.turni || ""],
+      ["Tempo stimato", r.tempo], ["Emergenza", r.emerg ? "s\u00ec, anche sabato, domenica e feste" : ""], ["Turni", r.turni || ""],
       ["Dipende da", (r.tDip || "") + (r.badDip ? " (parte prima che sia finita)" : "")], ["Responsabile", r.resp], ["Progetto", r.proj], ["Note", r.note]].forEach(function (kv) {
       if (!kv[1]) return;
       var tr = el("tr"); tr.appendChild(el("td", "k", kv[0])); tr.appendChild(el("td", "", kv[1])); tb.appendChild(tr);
