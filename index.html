@@ -61,6 +61,19 @@
 
   .card { background: var(--surface-1); border: 1px solid var(--grid); border-radius: 12px; padding: 11px 13px; margin-bottom: 9px; display: block; width: 100%; text-align: left; }
   .card:active { background: var(--surface-2); }
+  .selmode .card { padding-left: 44px; position: relative; }
+  .selmode .card::before { content: ""; position: absolute; left: 13px; top: 13px; width: 20px; height: 20px; border: 2px solid var(--grid-strong); border-radius: 6px; background: var(--surface-1); box-sizing: border-box; }
+  .selmode .card.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .selmode .card.sel::before { background: var(--accent); border-color: var(--accent); }
+  .selmode .card.sel::after { content: ""; position: absolute; left: 20px; top: 16px; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .selbar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; background: var(--surface-1); border-top: 1px solid var(--grid-strong); box-shadow: 0 -2px 10px rgba(0,0,0,.08); }
+  .selmode .scrolly .wrap { padding-bottom: 84px; }
+  #mText { white-space: pre-line; overflow-wrap: anywhere; }
+  .selbar .n { flex: 1 1 auto; font-weight: 600; min-width: 90px; }
+  @media (max-width: 520px) { .selbar .n { flex-basis: 100%; } .selbar .tb { flex: 1 1 auto; } }
+  .selbar .tb.dan { color: #fff; background: var(--danger); border-color: var(--danger); font-weight: 600; }
+  .selbar .tb:disabled { opacity: .45; }
+  .tb.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   .card .t { font-weight: 600; font-size: 15.5px; line-height: 1.25; overflow-wrap: anywhere; }
   .card .m { color: var(--text-secondary); font-size: 13.5px; margin-top: 3px; overflow-wrap: anywhere; }
   .card .r { display: flex; align-items: center; gap: 10px; margin-top: 7px; flex-wrap: wrap; }
@@ -213,9 +226,17 @@
       </select>
       <select id="fProj" aria-label="Filtro per project" title="Mostra solo le attivit&agrave; del project scelto"><option value="">Tutti i project</option></select>
       <button class="tb" id="btnCsv" title="Carica pi&ugrave; attivit&agrave; da un file CSV o Excel">Carica CSV / Excel</button>
+      <button class="tb" id="btnSel" title="Scegli pi&ugrave; attivit&agrave; da eliminare o archiviare insieme">Seleziona</button>
     </div>
     <div class="scrolly"><div class="wrap" id="list"></div></div>
     <button class="fab" id="btnNew"><b>+</b>Nuova</button>
+    <div class="selbar hidden" id="selBar">
+      <span class="n" id="selN">0 selezionate</span>
+      <button class="tb" id="selAll">Tutte</button>
+      <button class="tb" id="selArch">Archivia</button>
+      <button class="tb dan" id="selDel">Elimina</button>
+      <button class="tb" id="selEnd">Fine</button>
+    </div>
   </section>
 
   <section class="view hidden" id="vGantt">
@@ -304,6 +325,7 @@
     <div class="btnrow"><button class="btn pri" id="cPick">Scegli il file (CSV o Excel)</button></div>
     <input type="file" id="cFile" accept=".csv,.xlsx,.xlsm,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12" class="hidden">
     <div class="meta" id="cInfo"></div>
+    <label class="hint" id="cSameRow" style="display:none;gap:8px;align-items:flex-start;margin-top:10px"><input type="checkbox" id="cSame" checked style="margin-top:3px;flex:0 0 auto"><span id="cSameTxt"></span></label>
     <div class="btnrow hidden" id="cGoRow"><button class="btn pri" id="cGo">Carica</button></div>
   </div></div>
 </div>
@@ -346,7 +368,7 @@
     bands: [0, 2, 11, 5], mid: [0, 2, 2, 6, 8, 3, 11, 5], low: [0, 2, 2, 9, 11, 5], midPx: 6, leg: "fuori orario normale (turni, straordinario)" };
   function pairs(a) { var o = [], i; a = a || []; for (i = 0; i + 1 < a.length; i += 2) o.push([a[i], a[i + 1]]); return o; }
 
-  var S = { token: "", user: "", files: {}, storico: [], att: [], editId: "", busy: false, online: false, view: "vAtt", zi: 0, gKey: "" };
+  var S = { token: "", user: "", files: {}, storico: [], att: [], editId: "", sel: {}, selMode: false, listIds: [], busy: false, online: false, view: "vAtt", zi: 0, gKey: "" };
   var $ = function (id) { return document.getElementById(id); };
   function el(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined && txt !== null) e.textContent = txt; return e; }
   function p2(n) { return (n < 10 ? "0" : "") + n; }
@@ -635,6 +657,8 @@
       var tx = x.tm ? x.tm.iniz.getTime() : Infinity, ty = y.tm ? y.tm.iniz.getTime() : Infinity;
       return cx ? ty - tx : tx - ty;
     });
+    S.listIds = items.map(function (x) { return x.a.ID; });
+    selSync();
     if (!items.length) {
       box.appendChild(el("div", "empty", !S.token ? "Collega il database dalle impostazioni." :
         (S.att.length ? "Nessuna attivit\u00e0 con questi filtri." : (S.online ? "Nessuna attivit\u00e0. Premi \u201cNuova\u201d per crearne una." : "Nessun dato caricato."))));
@@ -657,7 +681,12 @@
       c.appendChild(r);
       var dn = splitDeps(a.DIPENDE_DA).map(byId).filter(Boolean).map(function (p) { return p.ATTIVITA; });
       if (dn.length) c.appendChild(el("div", "m", "Dopo: " + dn.join("; ")));
-      c.addEventListener("click", function () { openForm(a.ID); });
+      if (S.selMode && S.sel[a.ID]) c.classList.add("sel");
+      c.addEventListener("click", function () {
+        if (!S.selMode) { openForm(a.ID); return; }
+        if (S.sel[a.ID]) delete S.sel[a.ID]; else S.sel[a.ID] = true;
+        c.classList.toggle("sel", !!S.sel[a.ID]); selSync();
+      });
       box.appendChild(c);
     });
   }
@@ -724,12 +753,12 @@
   function csvMsg(t, ok) { var m = $("cMsg"); m.textContent = t; m.className = "msg" + (ok ? " okmsg" : ""); }
   function openCsv() {
     if (!S.token) { openSetup(false); return; }
-    S.csv = null; $("cMsg").classList.add("hidden"); $("cInfo").textContent = ""; $("cGoRow").classList.add("hidden"); $("cFile").value = "";
+    S.csv = null; $("cMsg").classList.add("hidden"); $("cInfo").textContent = ""; $("cGoRow").classList.add("hidden"); $("cSameRow").style.display = "none"; $("cFile").value = "";
     $("csv").classList.remove("hidden");
   }
   function csvTemplate() {   // modello con una riga di esempio; separatore ; come fa Excel in italiano
-    var ex = ["ESEMPIO: Smontaggio pompa (cancella questa riga)", "11/01/2027", "08:00", "13/01/2027", "17:00", "Rossi, Bianchi", "12h", "aperto", "no",
-      "0", "no", "off", "", "Verdi", "Camera vuoto", "STATO: aperto / in corso / bloccato / in attesa / chiuso. SHIFT: off / 6-14/14-22 / 8-17/14-22. DIPENDE_DA: nome dell'attivita' precedente."];
+    var ex = ["ESEMPIO: Smontaggio pompa (cancella questa riga)", "11/01/2027", "08:00", "13/01/2027", "17:00", "Rossi; Bianchi", "12h", "aperto", "no",
+      "0", "no", "off", "", "Verdi", "Camera vuoto", "STATO: aperto / in corso / bloccato / in attesa / chiuso. SHIFT: off / 6-14/14-22 / 8-17/14-22. OPERATORI: piu' nomi separati da punto e virgola. DIPENDE_DA: nome dell'attivita' precedente."];
     var txt = "\ufeff" + CSVCOLS.join(";") + "\r\n" + ex.map(csvCell).join(";") + "\r\n";
     saveBlob(new Blob([txt], { type: "text/csv;charset=utf-8" }), "modello_attivita.csv");
   }
@@ -760,13 +789,23 @@
     var m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(v), y, mo, d;
     if (m) { y = +m[1]; mo = +m[2]; d = +m[3]; }
     else {
-      m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2}|\d{4})(?:\s|$)/.exec(v);
-      if (!m) return null;
-      d = +m[1]; mo = +m[2]; y = +m[3]; if (y < 100) y += 2000;
+      m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})(?:\s|$)/.exec(v);
+      if (m) { d = +m[1]; mo = +m[2]; y = +m[3]; }
+      else {   // mese a lettere: 7 gen 2027, 07-gen-27, 7 January 2027
+        m = /^(\d{1,2})[\s\/\-.]+([a-z]{3})[a-z]*\.?[\s\/\-.,]+(\d{4}|\d{2})(?:\s|$)/.exec(v.toLowerCase());
+        var mi = m ? ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"].indexOf(m[2]) : -1;
+        if (m && mi < 0) mi = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(m[2]);
+        if (mi < 0) return null;
+        d = +m[1]; mo = mi + 1; y = +m[3];
+      }
+      if (y < 100) y += 2000;
     }
     var t = new Date(y, mo - 1, d);
     if (t.getFullYear() !== y || t.getMonth() !== mo - 1 || t.getDate() !== d) return null;
     return fmtD(t);
+  }
+  function normOps(v) {   // operatori: piu' nomi separati da ; scritti sempre come "Rossi; Bianchi"
+    return String(v || "").split(";").map(function (x) { return x.trim(); }).filter(Boolean).join("; ");
   }
   function siNo(v) { v = String(v || "").trim().toLowerCase(); return (v === "yes" || v === "y" || v === "x" || v === "1" || v === "true" || v === "vero" || v.charAt(0) === "s") ? "yes" : "no"; }
   function csvPlan(rows) {   // dalle righe del file (CSV o Excel) alle attivita' nuove da scrivere
@@ -779,7 +818,8 @@
     rows[hi].forEach(function (h, j) { h = String(h).trim().toUpperCase(); if (h === "OPERATORI") h = "MONTATORI"; if (h && col[h] === undefined) col[h] = j; });
     var now = new Date(), used = {}, out = [], skip = 0, arch = 0, badDate = 0, badDep = 0, base = "Leonardo_" + fmtD(now) + "_" + fmtT(now) + ":" + p2(now.getSeconds());
     S.storico.forEach(function (r) { used[r.ID] = true; });
-    var key = function (a) { return [a.ATTIVITA.trim().toLowerCase(), a.STARTING_DATE, a.H_STARTING, a.MONTATORI.trim().toLowerCase()].join("|"); };
+    var key = function (a) { return [a.ATTIVITA.trim().toLowerCase(), a.STARTING_DATE, a.H_STARTING, normOps(a.MONTATORI).toLowerCase()].join("|"); };
+    var nomiDb = {}, same = 0; S.att.forEach(function (a) { nomiDb[a.ATTIVITA.trim().toLowerCase()] = true; });
     var have = {}; S.att.forEach(function (a) { have[key(a)] = a.ID; });
     var byName = {}, recs = [];
     for (i = hi + 1; i < rows.length; i++) {
@@ -792,6 +832,7 @@
       ["STARTING_DATE", "DUE_DAY"].forEach(function (f) { var d = csvDate(get(f)); if (d === null) { badDate++; d = ""; } rec[f] = d; });
       ["H_STARTING", "DUE_H"].forEach(function (f) { var h = parseHour(get(f)); rec[f] = isNaN(h) ? "" : hourStr(h); });
       ["MONTATORI", "TEMPO_STIMATO", "RESPONSABILE", "PROJECT", "NOTE"].forEach(function (f) { rec[f] = get(f); });
+      rec.MONTATORI = normOps(rec.MONTATORI);
       var st = get("STATO").toLowerCase(); rec.STATO = CLS[st] ? st : "aperto";
       rec.DONE = siNo(get("DONE")); rec.EMERGENZA = siNo(get("EMERGENZA")); rec.SHIFT = shiftCode(get("SHIFT"));
       var so = Math.round(Number(get("STRAORDINARIO_H").replace(",", "."))); rec.STRAORDINARIO_H = (isFinite(so) && so >= 0 && so <= 4) ? String(so) : "0";
@@ -803,6 +844,7 @@
         var id = fid || base, n = 1;
         while (used[id]) { n++; id = (fid || base) + "_" + n; }
         used[id] = true; rec.ID = id; have[key(rec)] = id;   // anche i doppioni dentro lo stesso file vengono saltati
+        if (nomiDb[nome.toLowerCase()]) { same++; rec._same = true; }   // stesso nome di un'attivita' presente, ma inizio o operatori diversi
       }
       if (byName[nome.toLowerCase()] === undefined) byName[nome.toLowerCase()] = rec.ID;
       recs.push(rec);
@@ -819,7 +861,7 @@
       delete rec._dep; delete rec._old;
       out.push(rec);
     });
-    return { recs: out, skip: skip, arch: arch, badDate: badDate, badDep: badDep };
+    return { recs: out, skip: skip, arch: arch, badDate: badDate, badDep: badDep, same: same };
   }
   // --- file Excel (.xlsx / .xlsm): un archivio zip con dentro fogli XML, letto senza librerie
   function u16(b, o) { return b[o] | (b[o + 1] << 8); }
@@ -945,7 +987,7 @@
   function onCsvFile() {
     var f = $("cFile").files[0];
     if (!f) return;
-    $("cMsg").classList.add("hidden"); $("cGoRow").classList.add("hidden"); $("cInfo").textContent = "";
+    S.csv = null; $("cMsg").classList.add("hidden"); $("cGoRow").classList.add("hidden"); $("cSameRow").style.display = "none"; $("cInfo").textContent = "";
     var rd = new FileReader();
     rd.onerror = function () { csvMsg("Non riesco a leggere il file."); };
     rd.onload = function () {
@@ -962,17 +1004,39 @@
         if (!plan.recs.length && !plan.skip && !plan.arch) t = f.name + ": nessuna attivit\u00e0 da caricare (la riga che inizia con ESEMPIO: viene ignorata).";
         if (plan.recs.length) t += " Nuove: " + plan.recs.slice(0, 12).map(function (r) { return r.ATTIVITA; }).join("; ") + (plan.recs.length > 12 ? "\u2026" : "") + ".";
         $("cInfo").textContent = t;
-        $("cGo").textContent = "Carica " + plan.recs.length + " attivit\u00e0";
-        $("cGoRow").classList.toggle("hidden", !plan.recs.length);
+        $("cSame").checked = true; csvGoLabel();
       }).catch(function (e) { csvMsg((e && e.message) || "Non riesco a leggere il file."); });
     };
     rd.readAsArrayBuffer(f);
   }
-  function onCsvGo() {
+  function csvChosen() {   // attivita' che verranno scritte, secondo la scelta sui nomi gia' presenti
     var plan = S.csv;
-    if (!plan || !plan.recs.length) return;
+    if (!plan) return [];
+    var recs = plan.recs, map = {}, byName = {};
+    if (plan.same && $("cSame").checked) {
+      S.att.forEach(function (a) { var n = a.ATTIVITA.trim().toLowerCase(); if (!byName[n]) byName[n] = a.ID; });
+      recs.forEach(function (r) { if (r._same) map[r.ID] = byName[r.ATTIVITA.trim().toLowerCase()]; });
+      recs = recs.filter(function (r) { return !r._same; });
+    }
+    return recs.map(function (r) {
+      var c = {}; Object.keys(r).forEach(function (k) { if (k !== "_same") c[k] = r[k]; });
+      c.DIPENDE_DA = splitDeps(c.DIPENDE_DA).map(function (id) { return map[id] || id; }).join(";");   // dipendenze verso le righe saltate: valgono quelle gia' presenti
+      return c;
+    });
+  }
+  function csvGoLabel() {
+    var plan = S.csv, n = csvChosen().length;
+    $("cSameRow").style.display = plan && plan.same ? "flex" : "none";
+    if (plan && plan.same) $("cSameTxt").textContent = (plan.same === 1 ? "1 attivit\u00e0 del file ha lo stesso nome di una gi\u00e0 presente, ma inizio o operatori diversi. Lascia la spunta per saltarla ed evitare un doppione; toglila per aggiungerla comunque."
+      : plan.same + " attivit\u00e0 del file hanno lo stesso nome di attivit\u00e0 gi\u00e0 presenti, ma inizio o operatori diversi. Lascia la spunta per saltarle ed evitare doppioni; toglila per aggiungerle comunque.");
+    $("cGo").textContent = n === 1 ? "Carica 1 attivit\u00e0" : "Carica " + n + " attivit\u00e0";
+    $("cGoRow").classList.toggle("hidden", !n);
+  }
+  function onCsvGo() {
+    var recs = csvChosen();
+    if (!recs.length) return;
     $("cGo").disabled = true; csvMsg("Scrittura nel database\u2026", true);
-    var logs = plan.recs.map(function (r) { return makeLog(r, "inserimento"); });
+    var logs = recs.map(function (r) { return makeLog(r, "inserimento"); });
     var path = CFG.dir + "/storico-" + logs[0].DATA_LOG.slice(0, 7) + ".jsonl";
     appendLine(path, logs.map(function (L) { return JSON.stringify(L); }).join("\n"), "importazione da file: " + logs.length + " attivita'").then(function (st) {
       $("cGo").disabled = false; rebuild();
@@ -996,6 +1060,7 @@
     var cur0 = S.editId ? byId(S.editId) : null, rec = {};
     if (cur0) Object.keys(cur0).forEach(function (k) { if (LOGK.indexOf(k) < 0) rec[k] = cur0[k]; });
     FORM.forEach(function (k) { rec[k] = String($("f_" + k).value || "").trim(); });
+    rec.MONTATORI = normOps(rec.MONTATORI);
     if (!rec.ATTIVITA) { formErr("Il campo Attivit\u00e0 \u00e8 obbligatorio."); return; }
     rec.ARCHIVIARE = "no";
     var deps = Array.prototype.map.call($("fDeps").querySelectorAll("input:checked"), function (c) { return c.value; });
@@ -1032,6 +1097,54 @@
       azione = "modifica";
     }
     commit(rec, azione, "Salvata");
+  }
+  // --- selezione di piu' attivita' nell'elenco, per eliminarle o archiviarle insieme
+  function selIds() {   // selezionate e ancora presenti
+    var ok = {}; S.att.forEach(function (a) { ok[a.ID] = true; });
+    Object.keys(S.sel || {}).forEach(function (id) { if (!ok[id]) delete S.sel[id]; });
+    return Object.keys(S.sel || {});
+  }
+  function selSync() {
+    var on = !!S.selMode, n = on ? selIds().length : 0;
+    $("vAtt").classList.toggle("selmode", on);
+    $("selBar").classList.toggle("hidden", !on); $("btnNew").classList.toggle("hidden", on);
+    $("btnSel").classList.toggle("on", on); $("btnSel").textContent = on ? "Fine selezione" : "Seleziona";
+    $("selN").textContent = n === 1 ? "1 selezionata" : n + " selezionate";
+    $("selDel").disabled = $("selArch").disabled = !n;
+    var tutte = on && (S.listIds || []).length > 0 && (S.listIds || []).every(function (id) { return S.sel[id]; });
+    $("selAll").textContent = tutte ? "Nessuna" : "Tutte";
+  }
+  function selToggle(on) { S.selMode = on; S.sel = {}; renderList(); }
+  function selAll() {
+    var ids = S.listIds || [], tutte = ids.length > 0 && ids.every(function (id) { return S.sel[id]; });
+    ids.forEach(function (id) { if (tutte) delete S.sel[id]; else S.sel[id] = true; });
+    renderList();
+  }
+  function selRemove(azione) {
+    var ids = selIds(), arch = azione === "archiviazione";
+    if (!ids.length) return;
+    var recs = S.att.filter(function (a) { return S.sel[a.ID]; });
+    var nomi = recs.slice(0, 8).map(function (a) { return "\u2022 " + a.ATTIVITA; }).join("\n") + (recs.length > 8 ? "\n\u2026 e altre " + (recs.length - 8) : "");
+    var dom = recs.length === 1 ? (arch ? "Archiviare" : "Eliminare") + " \u201c" + recs[0].ATTIVITA + "\u201d?"
+      : (arch ? "Archiviare " : "Eliminare ") + recs.length + " attivit\u00e0?\n\n" + nomi;
+    confirmBox(dom + "\n\n" + (arch ? "Spariscono dall\u2019elenco e dal Gantt, restano nel registro." : "Vengono registrate come cancellazioni nel registro."),
+      arch ? "Archivia" : "Elimina").then(function (yes) {
+      if (!yes) return;
+      var logs = recs.map(function (cur) {
+        var rec = {}; ATT.forEach(function (k) { rec[k] = cur[k]; });
+        if (arch) rec.ARCHIVIARE = "yes";
+        return makeLog(rec, azione);
+      });
+      $("selDel").disabled = $("selArch").disabled = true;
+      var path = CFG.dir + "/storico-" + logs[0].DATA_LOG.slice(0, 7) + ".jsonl";
+      appendLine(path, logs.map(function (L) { return JSON.stringify(L); }).join("\n"),
+        logs.length === 1 ? azione + ": " + recs[0].ATTIVITA : azione + " di " + logs.length + " attivita'").then(function (st) {
+        rebuild();
+        if (!st.ok) { renderList(); toast("NON salvato: " + st.err); return; }
+        S.selMode = false; S.sel = {}; okStatus(); renderAll();
+        toast(logs.length === 1 ? (arch ? "1 attivit\u00e0 archiviata" : "1 attivit\u00e0 eliminata") : logs.length + (arch ? " attivit\u00e0 archiviate" : " attivit\u00e0 eliminate"));
+      });
+    });
   }
   function onRemove(azione) {
     var cur = S.att.filter(function (x) { return x.ID === S.editId; })[0];
@@ -1436,11 +1549,17 @@
     $("gProj").addEventListener("change", function () { S.gProj = $("gProj").value; renderGantt(true); });
     $("fProj").addEventListener("change", function () { S.gProj = $("fProj").value; renderList(); });
     $("btnCsv").addEventListener("click", openCsv);
+    $("btnSel").addEventListener("click", function () { selToggle(!S.selMode); });
+    $("selEnd").addEventListener("click", function () { selToggle(false); });
+    $("selAll").addEventListener("click", selAll);
+    $("selDel").addEventListener("click", function () { selRemove("cancellazione"); });
+    $("selArch").addEventListener("click", function () { selRemove("archiviazione"); });
     $("cBack").addEventListener("click", function () { $("csv").classList.add("hidden"); });
     $("cTpl").addEventListener("click", csvTemplate);
     $("cTplX").addEventListener("click", xlsxTemplate);
     $("cPick").addEventListener("click", function () { $("cFile").value = ""; $("cFile").click(); });
     $("cFile").addEventListener("change", onCsvFile);
+    $("cSame").addEventListener("change", csvGoLabel);
     $("cGo").addEventListener("click", onCsvGo);
     $("gRef").addEventListener("change", function () { renderGantt(false); });
     $("gPrev").addEventListener("click", function () { shiftGantt(-1); }); $("gNext").addEventListener("click", function () { shiftGantt(1); });
