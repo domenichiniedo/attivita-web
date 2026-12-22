@@ -647,9 +647,23 @@
     var strH = Number(a.STRAORDINARIO_H); if (!isFinite(strH)) strH = 0;
     var shift = shiftCode(a.SHIFT), blocks = workBlocks(strH, shift);
     var emerg = isYes(a.EMERGENZA), iniz = atHour(sd, h0), fine = addWorkHours(iniz, parseOre(a.TEMPO_STIMATO), blocks, emerg);
-    var dd = parseD(a.DUE_DAY), hd = parseHour(a.DUE_H), due = (dd && !isNaN(hd)) ? atHour(dd, hd) : fine;
+    var dd = parseD(a.DUE_DAY), hd = parseHour(a.DUE_H);
+    if (!hasOre(a.TEMPO_STIMATO) && dd) {
+      // senza tempo stimato la barra copre tutte le giornate lavorative dall'inizio alla scadenza;
+      // se manca l'ora di scadenza vale la fine dell'orario di quel giorno
+      var fineTot = atHour(dd, isNaN(hd) ? blocks[blocks.length - 1][1] : hd);
+      if (fineTot > iniz) fine = fineTot;
+    }
+    var due = (dd && !isNaN(hd)) ? atHour(dd, hd) : fine;
     if (due < fine) due = fine;
     return { iniz: iniz, fine: fine, due: due, strH: strH, emerg: emerg, shift: shift, blocks: blocks };
+  }
+  function hasOre(s) {   // vero se TEMPO_STIMATO contiene una durata valida (non vuoto, maggiore di zero)
+    var t = String(s || "").trim().toLowerCase().replace(/,/g, "."), v;
+    if (!t) return false;
+    var hT = /(\d+(?:\.\d+)?)\s*h/.exec(t), mT = /(\d+(?:\.\d+)?)\s*m/.exec(t);
+    if (hT || mT) v = (hT ? +hT[1] : 0) + (mT ? +mT[1] / 60 : 0); else v = Number(t);
+    return isFinite(v) && v > 0;
   }
   function isYes(v) { return String(v || "").trim().toLowerCase() === "yes"; }
   function splitDeps(v) { return String(v || "").split(/[;,]/).map(function (x) { return x.trim(); }).filter(Boolean); }
