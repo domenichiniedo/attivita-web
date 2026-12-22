@@ -300,7 +300,7 @@
       <div class="field"><label for="f_STATO">Stato</label><select id="f_STATO"><option>aperto</option><option>in corso</option><option>bloccato</option><option>in attesa</option><option>chiuso</option></select></div>
       <div class="field"><label for="f_DONE">Fatta (DONE)</label><select id="f_DONE"><option>no</option><option>yes</option></select></div>
     </div>
-    <div class="field"><label for="f_EMERGENZA">Emergenza</label><select id="f_EMERGENZA"><option value="no">no</option><option value="yes">s&igrave;, anche sabato e domenica</option></select></div>
+    <div class="field"><label for="f_EMERGENZA">Emergenza</label><select id="f_EMERGENZA"><option value="no">no</option><option value="yes">s&igrave;, anche sabato, domenica e feste</option></select></div>
     <div class="field"><label for="f_SHIFT">Turni (shift)</label><select id="f_SHIFT"><option value="off">off: orario normale 8-13 e 14-17</option><option value="6-14/14-22">on: turni 6-14 e 14-22</option><option value="8-17/14-22">on: turni 8-17 e 14-22</option></select></div>
     <div class="field"><label>Dipende da (attivit&agrave; che devono finire prima)</label><div class="deplist" id="fDeps"></div></div>
     <div class="two">
@@ -442,21 +442,22 @@
     if (shift === "8-17/14-22") return [[8, 13], [14, 22]];
     return [[8, 13], [14, Math.min(17 + strH, 20)]];
   }
-  function nextWorkStart(t0, blocks, weekendOk) {   // primo istante lavorativo da t0 in poi
+  function isOff(d) { return isWe(d) || festa(d) !== ""; }   // giorno non lavorativo: sabato, domenica o festa
+  function nextWorkStart(t0, blocks, festOk) {   // primo istante lavorativo da t0 in poi
     var d = day0(t0), h = hod(t0), g, b;
     for (g = 0; g < 30; g++) {
-      if (!(isWe(d) && !weekendOk)) {
+      if (!(isOff(d) && !festOk)) {
         for (b = 0; b < blocks.length; b++) if (h < blocks[b][1]) return atHour(d, Math.max(h, blocks[b][0]));
       }
       d = addDays(d, 1); h = 0;
     }
     return atHour(d, h);
   }
-  function addWorkHours(t0, hrs, blocks, weekendOk) {   // solo ore lavorative: le fasce di blocks, lun-ven (emergenze: anche sab-dom)
+  function addWorkHours(t0, hrs, blocks, festOk) {   // solo ore lavorative: le fasce di blocks, lun-ven non di festa (emergenze: tutti i giorni)
     var rem = hrs, d = day0(t0), h = hod(t0), guard = 0;
     while (rem > 1e-9 && guard < 1000) {
       guard++;
-      if (isWe(d) && !weekendOk) { d = addDays(d, 1); h = 0; continue; }
+      if (isOff(d) && !festOk) { d = addDays(d, 1); h = 0; continue; }
       for (var b = 0; b < blocks.length; b++) {
         var s = Math.max(h, blocks[b][0]), e = blocks[b][1];
         if (s >= e) continue;
@@ -1277,7 +1278,7 @@
       for (var i = 0; i < vis.length; i++) {
         var k = vis[i], d = t[k];
         if (d > dRet) break;
-        if (isWe(dd[k]) && !it.emerg) continue;   // sabato e domenica solo per le emergenze
+        if (isOff(dd[k]) && !it.emerg) continue;   // sabato, domenica e feste solo per le emergenze
         // un tratto per ogni fascia lavorata; sull'asse normale la pausa e' compressa e i due tratti si uniscono
         var ws = d === d0 ? hod(it.iniz) : 0, re = d === dRet ? hod(it.fine) : 24, n0 = segs.length;
         for (var b = 0; b < it.blocks.length; b++) {
@@ -1484,7 +1485,7 @@
     t.appendChild(el("b", "", r.att));
     var tb = el("table");
     [["Operatore", r.mont], ["Stato", r.stato + (r.late ? " (in ritardo)" : "")], ["Inizio", r.tIni], ["Fine stimata", r.tFine], ["Scadenza", r.tDue],
-      ["Tempo stimato", r.tempo], ["Emergenza", r.emerg ? "s\u00ec, anche sabato e domenica" : ""], ["Turni", r.turni || ""],
+      ["Tempo stimato", r.tempo], ["Emergenza", r.emerg ? "s\u00ec, anche sabato, domenica e feste" : ""], ["Turni", r.turni || ""],
       ["Dipende da", (r.tDip || "") + (r.badDip ? " (parte prima che sia finita)" : "")], ["Responsabile", r.resp], ["Progetto", r.proj], ["Note", r.note]].forEach(function (kv) {
       if (!kv[1]) return;
       var tr = el("tr"); tr.appendChild(el("td", "k", kv[0])); tr.appendChild(el("td", "", kv[1])); tb.appendChild(tr);
